@@ -14,23 +14,55 @@
   "grassTint": [141, 179, 96],
   "foliageTint": [119, 171, 47],
   "previewColor": [141, 190, 90],
-  "floraDensity": 0.28,
+  "floraDensity": 0.3,
+  "floraZones": {
+    "clearing": 0.32,
+    "edge": 0.3,
+    "forest": 0.25
+  },
   "flora": [
     {
       "block": "TallGrass",
-      "weight": 10
+      "weight": 8
+    },
+    {
+      "block": "tall_grass_double",
+      "top": "tall_grass_double_top",
+      "fallback": "TallGrass",
+      "where": "clearing",
+      "weight": 3
     },
     {
       "block": "Flower",
+      "where": "clearing",
       "weight": 2
     },
     {
       "block": "Flower2",
+      "where": "clearing",
       "weight": 2
     },
     {
       "block": "oxeye_daisy",
+      "where": "clearing",
+      "weight": 2
+    },
+    {
+      "block": "sunflower",
+      "top": "sunflower_top",
+      "fallback": "Flower",
+      "where": "clearing",
       "weight": 1
+    },
+    {
+      "block": "bush",
+      "where": "edge",
+      "weight": 2
+    },
+    {
+      "block": "fern",
+      "where": "forest",
+      "weight": 3
     }
   ],
   "forestShare": 0.12,

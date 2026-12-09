@@ -120,6 +120,14 @@ bool SurfaceIsPatchBlock(const BiomeType *Biome, int BlockId);
 // The snow block the rules place, for tools.
 int SurfaceSnowBlockId(void);
 
+// The foliage field at block column (X, Z), uniform in [0, 1].
+float SurfaceFoliage(int X, int Z, uint64_t Seed);
+
+// The ground cover zone of a column of Biome whose foliage value is Foliage
+// (SurfaceFoliage) and mountainness Mountain.
+FloraZone SurfaceFloraZone(const BiomeType *Biome, float Foliage,
+                           float Mountain);
+
 // The chance that a feature candidate at block column (X, Z) of Biome grows a
 // tree: the biome's forestDensity inside its forest patches, clearingDensity
 // outside, blended over the patch edge; the trees' weight share of

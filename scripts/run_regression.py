@@ -640,7 +640,10 @@ EXPECTED_RENDERED: dict[int, dict[int, dict[str, int]]] = {
     # Version 18 (foliage field, forest patches, larger crowns): the closed
     # canopies and clearings change what the sight lines cross; the relief is
     # version 17's.
-    18: {
+    # Version 19 (signature trees, ground cover zones, two-block plants): no
+    # signature tree biome reaches the regression poses and the flora leaves
+    # the rendered chunks as they were, so every count equals version 18.
+    19: {
         8: {
             "spawn": 212,
             "far": 137,
@@ -1130,7 +1133,43 @@ FOREST_BIOMES = (
 # forestCliffCoverMax of the ground steeper than 1.4 under a canopy, no tree
 # anchored above its biome's treeMaxSlope, and at most forestMountainSnowMax of
 # the trees at mountainness 0.3 and above on snow.
+# Version 19 (palm, mangrove, dark oak and huge spruce prefabs, ground cover
+# zones, two-block plants): the relief, biome map and ground blocks are
+# version 18's, and every version 18 gate holds. The same statement adds the
+# ground cover gates: in every biome zone (clearing, edge, forest, or the
+# whole biome) with at least floraZoneMinEligible eligible columns, flora on
+# its JSON target share within floraZoneTolerance, and no flora on rock or on
+# the snow rule's snow.
 WORLDGEN_THRESHOLDS: dict[int, dict[str, Any]] = {
+    19: {
+        "biomeMinDistinct": 40,
+        "biomeMaxLandShare": 0.25,
+        "biomeMinFamilyMatch": 0.9,
+        "modifierBiomes": ("Badlands", "Stony Peaks", "Desert"),
+        "modifierMinAgreement": 0.95,
+        "riverRidgeShareReported": 0.19,
+        "snowLandShareMax": 0.18,
+        "forestLandShareMin": 0.2,
+        "surfaceSteepRockMin": 0.8,
+        "surfaceSteepSoilMax": 0.15,
+        "surfaceFlatRockMax": 0.03,
+        "surfacePavementMax": 0.006,
+        "surfaceSnowMin": 0.05,
+        "surfaceSnowMax": 0.25,
+        "surfaceLowlandSnowMax": 0.005,
+        "surfacePeakSnowMin": 0.65,
+        "surfaceLiftedSnowMin": 0.85,
+        "surfacePatchBiomes": ("Taiga", "Savanna"),
+        "forestDenseCover": (0.55, 0.8),
+        "forestOpenCover": (0.25, 0.5),
+        "forestClearingMin": 0.1,
+        "forestWoodlotCover": (0.05, 0.15),
+        "forestMeadowCoverMax": 0.03,
+        "forestCliffCoverMax": 0.05,
+        "forestMountainSnowMax": 0.01,
+        "floraZoneTolerance": 0.25,
+        "floraZoneMinEligible": 2000,
+    },
     18: {
         "biomeMinDistinct": 40,
         "biomeMaxLandShare": 0.25,
@@ -1412,6 +1451,30 @@ def verify_surface(out_dir: Path, limits: dict[str, Any]) -> None:
         )
     if "forestDenseCover" in limits:
         verify_forest(report, biomes, limits)
+    if "floraZoneTolerance" in limits:
+        verify_flora(biomes, limits)
+
+
+FLORA_ZONES = ("any", "clearing", "edge", "forest")
+
+
+def verify_flora(biomes: dict[str, Any], limits: dict[str, Any]) -> None:
+    tolerance = limits["floraZoneTolerance"]
+    checked = 0
+    for name, biome in biomes.items():
+        require(biome["floraRock"] == 0, f"worldgen: {biome['floraRock']} flora block(s) on rock in {name}")
+        require(biome["floraSnow"] == 0, f"worldgen: {biome['floraSnow']} flora block(s) on snow in {name}")
+        for zone, entry in zip(FLORA_ZONES, biome["zones"]):
+            if entry["target"] <= 0 or entry["eligible"] < limits["floraZoneMinEligible"]:
+                continue
+            checked += 1
+            ratio = entry["flora"] / entry["eligible"] / entry["target"]
+            require(
+                abs(ratio - 1.0) <= tolerance,
+                f"worldgen: flora on {ratio:.2f} of the target share in the {zone} zone of {name}, "
+                f"beyond {tolerance}",
+            )
+    require(checked > 0, "worldgen: no ground cover zone large enough to check")
 
 
 def forest_share(biomes: dict[str, Any], names: tuple[str, ...], part: str, whole: str) -> tuple[float, int]:
@@ -1585,7 +1648,8 @@ EXPECTED_TRANSLUCENT_VERTICES_MAX: dict[int, dict[int, int]] = {
     # the shelf's translucent quads split: 2900 / 7376 / 38920.
     # Version 17 (surface rules) leaves the open-ocean shelf as version 16.
     # Version 18 (forests) measures the same 2900 / 7376 / 38920.
-    18: {
+    # Version 19 (signature trees, ground cover) measures the same counts.
+    19: {
         # Calibrated over the continental shelf of translucent.mgs (water about
         # 50 deep, coast about 1k blocks away). R=8 and R=16 keep the small
         # slack the version 6 ceilings had for quads at the cylinder's outer

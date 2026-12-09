@@ -1,0 +1,11 @@
+{
+  "id": 655,
+  "name": "rose_bush_top",
+  "displayName": "Rose Bush",
+  "category": "natural",
+  "texTop": "rose_bush_top",
+  "texBottom": "rose_bush_top",
+  "texSide": "rose_bush_top",
+  "isTransparent": true,
+  "render": "cross"
+}

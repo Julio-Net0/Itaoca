@@ -15,19 +15,69 @@
   "grassTint": [89, 160, 60],
   "foliageTint": [70, 140, 40],
   "previewColor": [40, 110, 40],
-  "floraDensity": 0.2,
+  "floraDensity": 0.3,
+  "floraZones": {
+    "clearing": 0.45,
+    "edge": 0.35,
+    "forest": 0.25
+  },
   "flora": [
     {
       "block": "TallGrass",
-      "weight": 12
+      "weight": 6
+    },
+    {
+      "block": "tall_grass_double",
+      "top": "tall_grass_double_top",
+      "fallback": "TallGrass",
+      "where": "clearing",
+      "weight": 3
     },
     {
       "block": "Flower",
+      "where": "clearing",
+      "weight": 2
+    },
+    {
+      "block": "Flower2",
+      "where": "clearing",
+      "weight": 2
+    },
+    {
+      "block": "lilac",
+      "top": "lilac_top",
+      "fallback": "allium",
+      "where": "clearing",
       "weight": 1
     },
     {
+      "block": "rose_bush",
+      "top": "rose_bush_top",
+      "fallback": "Flower2",
+      "where": "clearing",
+      "weight": 1
+    },
+    {
+      "block": "bush",
+      "where": "edge",
+      "weight": 3
+    },
+    {
       "block": "fern",
+      "where": "forest",
+      "weight": 4
+    },
+    {
+      "block": "large_fern",
+      "top": "large_fern_top",
+      "fallback": "fern",
+      "where": "forest",
       "weight": 2
+    },
+    {
+      "block": "brown_mushroom",
+      "where": "forest",
+      "weight": 1
     }
   ],
   "forestShare": 0.83,

@@ -15,18 +15,68 @@
   "grassTint": [120, 175, 80],
   "foliageTint": [128, 167, 85],
   "previewColor": [120, 170, 100],
-  "floraDensity": 0.22,
+  "floraDensity": 0.3,
+  "floraZones": {
+    "clearing": 0.45,
+    "edge": 0.35,
+    "forest": 0.25
+  },
   "flora": [
     {
       "block": "TallGrass",
-      "weight": 10
+      "weight": 6
+    },
+    {
+      "block": "tall_grass_double",
+      "top": "tall_grass_double_top",
+      "fallback": "TallGrass",
+      "where": "clearing",
+      "weight": 3
     },
     {
       "block": "lily_of_the_valley",
-      "weight": 1
+      "where": "clearing",
+      "weight": 2
     },
     {
       "block": "Flower",
+      "where": "clearing",
+      "weight": 2
+    },
+    {
+      "block": "lilac",
+      "top": "lilac_top",
+      "fallback": "allium",
+      "where": "clearing",
+      "weight": 1
+    },
+    {
+      "block": "peony",
+      "top": "peony_top",
+      "fallback": "Flower2",
+      "where": "clearing",
+      "weight": 1
+    },
+    {
+      "block": "bush",
+      "where": "edge",
+      "weight": 3
+    },
+    {
+      "block": "fern",
+      "where": "forest",
+      "weight": 3
+    },
+    {
+      "block": "large_fern",
+      "top": "large_fern_top",
+      "fallback": "fern",
+      "where": "forest",
+      "weight": 1
+    },
+    {
+      "block": "lily_of_the_valley",
+      "where": "forest",
       "weight": 1
     }
   ],

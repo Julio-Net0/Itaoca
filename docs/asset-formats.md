@@ -84,12 +84,21 @@ One file per biome. Unknown fields are ignored; a malformed file is reported and
 | `forestDensity` | no | Chance `[0, 1]` that a candidate column inside a forest patch grows a tree. Default `1`. |
 | `clearingDensity` | no | The same chance outside the forest patches: the clearings and the open land of a biome with woodlots. Default `0`. |
 | `treeMaxSlope` | no | Steepest lattice slope (horizontal over vertical) a tree stands on; trees thin out towards it. Default `1.2`. |
+| `floraZones` | no | Flora densities per ground cover zone, `{ "clearing": <d>, "edge": <d>, "forest": <d> }`, each in `[0, 1]`, for a biome with `forestShare`: the zones follow the foliage field (see `foliage` in `assets/worldgen/surface.json`), and a zone left out keeps `floraDensity`. |
 | `snowMountain` | no | Floor in `[0, 1]` of the snow rule's mountain context `M` on this biome's ground (see `assets/worldgen/surface.json`). `1` gives the biome the mountain snow line, gullies and hollows wherever it lies, so a cold highland biome keeps its snow off the massifs; the soil rule is not affected. Default `0`. |
 | `surfacePatches` | no | Up to 3 `{ "block": <name>, "coverage": <share> }` entries: patches of `block` replace `surfaceBlock` on an area share `coverage` in `(0, 1)` of the biome's dry surface (see `assets/worldgen/surface.json`). |
 
 #### Flora
 
-`flora` is an array of `{ "block": <name>, "weight": <int> }` entries, up to 8. Each names a block (resolved to an id at load; an unresolved name is warned and skipped) and a relative selection weight. The feature pass runs on freshly generated chunks only and, for each eligible column, rolls `floraDensity` for existence and then draws one entry in proportion to its weight, placing that block one voxel above the surface.
+`flora` is an array of `{ "block": <name>, "weight": <int> }` entries, up to 12. Each names a block (resolved to an id at load; an unresolved name is warned and skipped) and a relative selection weight. The feature pass runs on freshly generated chunks only and, for each eligible column, rolls the density of the column's zone (`floraZones`, else `floraDensity`) for existence and then draws one entry among those that grow in that zone in proportion to its weight, placing that block one voxel above the surface.
+
+An entry takes three optional keys:
+
+| Field | Meaning |
+| --- | --- |
+| `where` | The zone the entry grows in: `"clearing"`, `"edge"`, `"forest"` or `"any"` (default). A biome without `forestShare` has one zone, `"any"`. |
+| `top` | The upper block of a two-block plant, placed above `block`. |
+| `fallback` | The one-block plant placed instead when the top does not fit (the cell above is not air or lies past the chunk). Without it the plant is skipped there. |
 
 A column is eligible only when its surface is **above sea level** and its surface block is the biome's own `surfaceBlock` or one of its `surfacePatches` blocks — flora never grows on exposed stone, snow, sand margins, or underwater. Placement is a pure function of `(worldX, worldZ, seed)`: like trees it is **procedural and not saved**, so a never-edited region regrows identical flora, while flora the player removes in a saved chunk stays removed. Flora blocks are normally `render: "cross"` (see below).
 
@@ -97,7 +106,7 @@ A column is eligible only when its surface is **above sea level** and its surfac
 
 `structures` is an array of `{ "prefab": <name>, "weight": <int> }` entries, up to 8. Each names a prefab (resolved to a registry index at load; an unresolved name is warned and skipped) and a relative selection weight. The same feature pass that stamps trees tiles world space into a grid, takes at most one candidate column per cell, and — for a candidate whose surface biome declares a set — makes one density roll: a tree below the tree density of the place (the trees' weight share of `structureDensity`, or the forest keys), one of the other structures on the next stretch (their weight share of `structureDensity`), nothing beyond; the prefab is then drawn among the trees or among the others in proportion to its weight and stamped one voxel above the surface. A tree also needs ground that takes it: no steeper than `treeMaxSlope`, not a steep block, not bare rock and, on the mountains, not snow (the `foliage` and `treeline` rows of `assets/worldgen/surface.json`). A biome that omits the set places nothing, replacing the old hardcoded `oak_small` behaviour.
 
-Candidates below sea level are skipped. The prefab is chosen from the biome resolved at the candidate's **own** surface column through the pure biome sampler, so a structure overhanging into a neighbouring chunk resolves to the same prefab no matter which chunk stamps it. Like trees and flora, structures are **procedural and not saved**. The overlap scan widens each chunk's column range by the largest loaded prefab's footprint, so an oversized structure rooted just outside a chunk still stamps its overhang.
+Candidates below sea level are skipped, unless the prefab declares `maxWaterDepth` (below). The prefab is chosen from the biome resolved at the candidate's **own** surface column through the pure biome sampler, so a structure overhanging into a neighbouring chunk resolves to the same prefab no matter which chunk stamps it. Like trees and flora, structures are **procedural and not saved**. The overlap scan widens each chunk's column range by the largest loaded prefab's footprint, so an oversized structure rooted just outside a chunk still stamps its overhang.
 
 #### Prefab orientation
 
@@ -111,6 +120,15 @@ A prefab can opt out of this variety with two optional boolean fields, both defa
 | `allowMirror` | no | When `false`, the prefab is never horizontally mirrored (use for directional or asymmetric prefabs that would read wrong flipped). Default `true`. |
 
 A present but non-boolean value is warned about and falls back to `true`.
+
+#### Prefab water and roots
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `maxWaterDepth` | no | Deepest water (blocks of water over the bed) the anchor may stand under, up to 15; the prefab then stamps over water too. Default `0`: the anchor must stand above sea level. |
+| `underwater` | no | Map `{ <block>: <block> }`: a cell of the first block that lands in water is stamped as the second (an opaque block, so the cell needs no waterlogged state). |
+| `rootBlocks` | no | Block names whose lowest cell in each column is a root leg. |
+| `rootDepth` | no | How far, up to 15 blocks, a root leg extends down through air or water to the ground under it. The ground is the pure terrain top, so a leg ends at the same block whichever chunk stamps it. Default `0`. |
 
 Block fields take **names**, not numeric ids, and are resolved against the block registry when the biome loads. A name that matches no loaded block is an error and the biome is skipped — a biome with a wrong palette is a bug, not something to paper over.
 
@@ -314,7 +332,7 @@ Surface rules for the palette blocks of every biome outside the `underground` fa
 | `shore` | Sea shores: within `coast` blocks of the coast and `low`..`high` (dithered) blocks above the sea, the biome's underwater block, or `shoreSlopeBlock` from slope `slope`. River and lake banks: up to `bankLow`..`bankHigh` above their water, gentler than `slope`, the river bed or `bankBlock`. |
 | `patchNoise` | Noise field of the patches, any kind (two decorrelated samples, A and B; `opensimplex2` costs half of `gradient` per lattice corner). A biome's first patch takes the high tail of A, the second the low tail of A, the third the high tail of B; each threshold comes from the field's measured distribution, so `coverage` is the area share. |
 | `patchDither` | Per-column dither of the patch edges, in noise units. |
-| `foliage` | Forest patches. `noise` is the foliage field, remapped through its measured value distribution to a uniform `F` in `[0, 1]`, so a biome's `forestShare` is an area share. A candidate column is forest where `F - mountain * m` (`m` the mountainness) lies above `1 - forestShare`, blended over `ramp`: its tree density runs from the biome's `clearingDensity` to its `forestDensity` across that edge. Trees thin out from `slopeFade` times the biome's `treeMaxSlope` to none at that slope, on the steeper of the lattice and the block slope. |
+| `foliage` | Forest patches. `noise` is the foliage field, remapped through its measured value distribution to a uniform `F` in `[0, 1]`, so a biome's `forestShare` is an area share. A candidate column is forest where `F - mountain * m` (`m` the mountainness) lies above `1 - forestShare`, blended over `ramp`: its tree density runs from the biome's `clearingDensity` to its `forestDensity` across that edge. Trees thin out from `slopeFade` times the biome's `treeMaxSlope` to none at that slope, on the steeper of the lattice and the block slope. `edge` is the half width, in units of `F`, of the edge zone between the clearing and forest zones of the biomes' `floraZones`. |
 | `treeline` | The treeline's own mountain context, `smoothstep(start, full, m)`: there no tree stands on snow, and below the mountain snow line the trees thin out over `margin` of temperature. Off the mountains a snowy forest keeps its trees. |
 
 ## Block ids and texture limits

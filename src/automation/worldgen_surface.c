@@ -108,6 +108,9 @@ typedef struct {
   int LeafTop[SURFACE_TILE][SURFACE_TILE];
   int StructTop[SURFACE_TILE][SURFACE_TILE];
   int FloraY[SURFACE_TILE][SURFACE_TILE];
+  // Lowest structure block of the column, and its ground cover zone.
+  int FeatureLow[SURFACE_TILE][SURFACE_TILE];
+  unsigned char Zone[SURFACE_TILE][SURFACE_TILE];
   int Water[SURFACE_TILE][SURFACE_TILE];
   unsigned char Biome[SURFACE_TILE][SURFACE_TILE];
   float Ridge[SURFACE_CELLS][SURFACE_CELLS];
@@ -160,6 +163,14 @@ typedef struct {
   long long AnchorSteep;
   float AnchorMaxSlope;
   double MountainSum;
+  // Per ground cover zone: columns the flora pass may grow on, those that
+  // grew flora and those that grew a two-block plant.
+  long long ZoneEligible[FLORA_ZONE_COUNT];
+  long long ZoneFlora[FLORA_ZONE_COUNT];
+  long long ZoneTall[FLORA_ZONE_COUNT];
+  // Flora on rock and on the snow block.
+  long long FloraRock;
+  long long FloraSnow;
 } BiomeTally;
 
 typedef struct {
@@ -238,6 +249,9 @@ static void ScanCube(SurfaceWork *Work, const Chunk *Scratch, int Ox, int Oz) {
         if (Feature != Terrain && Y > T->StructTop[Px][Pz]) {
           T->StructTop[Px][Pz] = Y;
         }
+        if (Feature != Terrain && Y < T->FeatureLow[Px][Pz]) {
+          T->FeatureLow[Px][Pz] = Y;
+        }
         if (Feature != Terrain && Work->Leaf[Feature] &&
             Y > T->LeafTop[Px][Pz]) {
           T->LeafTop[Px][Pz] = Y;
@@ -301,6 +315,17 @@ static void GenerateChunkColumn(SurfaceWork *Work, Chunk *Scratch, int TileX,
     Tot->FloraSeconds += FloraEnd - FeatureEnd;
     Tot->Cubes++;
     ScanCube(Work, Scratch, Ox, Oz);
+  }
+  Column = ColumnCacheLookup(Cache, ChunkX, ChunkZ, Seed);
+  FloraFoliage Foliage = {.Ready = false};
+  for (int Lx = 0; Lx < CHUNK_SIZE; Lx++) {
+    for (int Lz = 0; Lz < CHUNK_SIZE; Lz++) {
+      if (Work->Tile.Ground[Ox + Lx][Oz + Lz] != INT_MIN) {
+        Work->Tile.Zone[Ox + Lx][Oz + Lz] = (unsigned char)FeatureFloraZone(
+            GetBiomeDef(Work->Tile.Biome[Ox + Lx][Oz + Lz]), Column, &Foliage,
+            ChunkX, ChunkZ, Lx, Lz);
+      }
+    }
   }
 }
 
@@ -390,6 +415,37 @@ static float GroundSlope(const SurfaceTile *T, int X, int Z) {
   return hypotf(Gx, Gz);
 }
 
+// The ground cover tallies of a land column, against the flora pass's rules:
+// the biome's surface or patch block with room above it inside its cube.
+static void TallyFlora(const SurfaceTile *T, BiomeTally *Biome,
+                       const BiomeType *Def, int X, int Z) {
+  int Ground = T->Ground[X][Z];
+  BlockID Block = T->GroundBlock[X][Z];
+  bool Flora = T->FloraY[X][Z] == Ground + 1 || T->FloraY[X][Z] == Ground + 2;
+  bool Own = Block == (BlockID)Def->SurfaceBlockId ||
+             SurfaceIsPatchBlock(Def, Block);
+  // Rock is the stone filler or the biome's steep block where it is not one
+  // of the biome's own ground blocks; snow is the rule's snow off the biomes
+  // whose surface it is.
+  if (Flora && (Block == TerrainStoneBlockId() ||
+                (!Own && Def->SteepBlockId >= 0 &&
+                 Block == Def->SteepBlockId))) {
+    Biome->FloraRock++;
+  }
+  if (Flora && !Own && Block == (BlockID)SurfaceSnowBlockId()) {
+    Biome->FloraSnow++;
+  }
+  if (!Own || (Ground & (CHUNK_SIZE - 1)) == CHUNK_SIZE - 1 ||
+      T->FeatureLow[X][Z] == Ground + 1 ||
+      strcmp(Def->Family, "underground") == 0) {
+    return;
+  }
+  int Zone = T->Zone[X][Z];
+  Biome->ZoneEligible[Zone]++;
+  Biome->ZoneFlora[Zone] += Flora ? 1 : 0;
+  Biome->ZoneTall[Zone] += (T->FloraY[X][Z] == Ground + 2) ? 1 : 0;
+}
+
 static void TallyColumn(SurfaceWork *Work, int X, int Z) {
   const SurfaceTile *T = &Work->Tile;
   SurfaceTotals *Tot = &Work->Totals;
@@ -416,7 +472,11 @@ static void TallyColumn(SurfaceWork *Work, int X, int Z) {
   Biome->Land++;
   Biome->Covered += Covered ? 1 : 0;
   Biome->Struct += (T->StructTop[X][Z] > Ground) ? 1 : 0;
-  Biome->Flora += (T->FloraY[X][Z] == Ground + 1) ? 1 : 0;
+  Biome->Flora += (T->FloraY[X][Z] == Ground + 1 ||
+                    T->FloraY[X][Z] == Ground + 2)
+                       ? 1
+                       : 0;
+  TallyFlora(T, Biome, GetBiomeDef(BiomeId), X, Z);
   Biome->Patch += SurfaceIsPatchBlock(GetBiomeDef(BiomeId), Block) ? 1 : 0;
   Biome->MountainSum +=
       (double)T->Mountain[X / SHAPE_LATTICE_STEP][Z / SHAPE_LATTICE_STEP];
@@ -620,6 +680,7 @@ static void ResetTile(SurfaceTile *T, int TileX, int TileZ, uint64_t Seed) {
       T->LeafTop[X][Z] = INT_MIN;
       T->StructTop[X][Z] = INT_MIN;
       T->FloraY[X][Z] = INT_MIN;
+      T->FeatureLow[X][Z] = INT_MAX;
     }
   }
   for (int X = 0; X < SURFACE_CELLS; X++) {
@@ -722,6 +783,18 @@ static cJSON *BiomeArray(const SurfaceTotals *Tot) {
     cJSON_AddNumberToObject(Entry, "anchorMaxSlope", (double)B->AnchorMaxSlope);
     cJSON_AddNumberToObject(Entry, "mountain",
                             B->MountainSum / (double)B->Land);
+    cJSON_AddNumberToObject(Entry, "floraRock", (double)B->FloraRock);
+    cJSON_AddNumberToObject(Entry, "floraSnow", (double)B->FloraSnow);
+    cJSON *Zones = cJSON_AddArrayToObject(Entry, "zones");
+    for (int Zone = 0; Zones != NULL && Zone < FLORA_ZONE_COUNT; Zone++) {
+      cJSON *Item = cJSON_CreateObject();
+      cJSON_AddNumberToObject(Item, "eligible", (double)B->ZoneEligible[Zone]);
+      cJSON_AddNumberToObject(Item, "flora", (double)B->ZoneFlora[Zone]);
+      cJSON_AddNumberToObject(Item, "tall", (double)B->ZoneTall[Zone]);
+      cJSON_AddNumberToObject(Item, "target",
+                              (double)GetBiomeDef(Id)->FloraZoneDensity[Zone]);
+      cJSON_AddItemToArray(Zones, Item);
+    }
     cJSON_AddItemToArray(Array, Entry);
   }
   return Array;

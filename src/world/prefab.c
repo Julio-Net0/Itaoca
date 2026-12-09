@@ -1,5 +1,6 @@
 #include "world/prefab.h"
 #include "world/block_system.h"
+#include "world/cave_fields.h"
 #include "world/chunk.h"
 #include "world/world.h"
 #include "third_party/cJSON.h"
@@ -177,6 +178,8 @@ static bool ParseCell(const cJSON *CellItem, int SizeX, int SizeY, int SizeZ,
   OutCell->Y = (unsigned char)PosY;
   OutCell->Z = (unsigned char)PosZ;
   OutCell->BlockId = (BlockID)BlockId;
+  OutCell->WetBlockId = (BlockID)BlockId;
+  OutCell->RootDepth = 0;
   return true;
 }
 
@@ -222,6 +225,75 @@ static bool ParseOptionalBool(const cJSON *Item, const char *FieldName,
     return true;
   }
   return cJSON_IsTrue(Item) != 0;
+}
+
+static int PrefabClamp(int Value, int Low, int High) {
+  if (Value < Low) {
+    return Low;
+  }
+  return (Value > High) ? High : Value;
+}
+
+static int ReadPrefabBlock(const cJSON *Item, const char *FilePath) {
+  if (cJSON_IsString(Item) == 0) {
+    return -1;
+  }
+  int BlockId = GetBlockIdByName(Item->valuestring);
+  if (BlockId < 0) {
+    LogWarn("PREFAB: %s names '%s', which is not a loaded block", FilePath,
+            Item->valuestring);
+  }
+  return BlockId;
+}
+
+// Optional water keys: "maxWaterDepth", "underwater": { "block": "wet
+// block" } and "rootBlocks": [names] with "rootDepth": the lowest cell of a
+// column holding a root block becomes a leg.
+static void ParseWaterKeys(const cJSON *Json, const char *FilePath,
+                           Prefab *Slot) {
+  const int MAX_DEPTH = 15;
+  const cJSON *DepthItem =
+      cJSON_GetObjectItemCaseSensitive(Json, "maxWaterDepth");
+  Slot->MaxWaterDepth =
+      (cJSON_IsNumber(DepthItem) != 0)
+          ? PrefabClamp(DepthItem->valueint, 0, MAX_DEPTH)
+          : 0;
+  const cJSON *Wet = cJSON_GetObjectItemCaseSensitive(Json, "underwater");
+  const cJSON *Pair = NULL;
+  cJSON_ArrayForEach(Pair, Wet) {
+    int From = GetBlockIdByName(Pair->string);
+    int To = ReadPrefabBlock(Pair, FilePath);
+    for (int Idx = 0; From >= 0 && To >= 0 && Idx < Slot->CellCount; Idx++) {
+      if (Slot->Cells[Idx].BlockId == (BlockID)From) {
+        Slot->Cells[Idx].WetBlockId = (BlockID)To;
+      }
+    }
+  }
+  const cJSON *RootDepthItem =
+      cJSON_GetObjectItemCaseSensitive(Json, "rootDepth");
+  int RootDepth = (cJSON_IsNumber(RootDepthItem) != 0)
+                      ? PrefabClamp(RootDepthItem->valueint, 0, MAX_DEPTH)
+                      : 0;
+  Slot->RootDepth = 0;
+  const cJSON *Root = NULL;
+  cJSON_ArrayForEach(
+      Root, cJSON_GetObjectItemCaseSensitive(Json, "rootBlocks")) {
+    int RootId = ReadPrefabBlock(Root, FilePath);
+    for (int Idx = 0; RootDepth > 0 && RootId >= 0 && Idx < Slot->CellCount;
+         Idx++) {
+      PrefabCell *Cell = &Slot->Cells[Idx];
+      bool Lowest = Cell->BlockId == (BlockID)RootId;
+      for (int Other = 0; Lowest && Other < Slot->CellCount; Other++) {
+        const PrefabCell *Below = &Slot->Cells[Other];
+        Lowest = !(Below->X == Cell->X && Below->Z == Cell->Z &&
+                   Below->Y < Cell->Y);
+      }
+      if (Lowest) {
+        Cell->RootDepth = (unsigned char)RootDepth;
+        Slot->RootDepth = RootDepth;
+      }
+    }
+  }
 }
 
 // The prefab cell stamped at the anchor column: an explicit origin, otherwise
@@ -487,6 +559,7 @@ bool RegisterPrefabFile(const char *FilePath) {
   Slot->AllowRotation =
       ParseOptionalBool(AllowRotationItem, "allowRotation", FilePath);
   Slot->AllowMirror = ParseOptionalBool(AllowMirrorItem, "allowMirror", FilePath);
+  ParseWaterKeys(Json, FilePath, Slot);
   Slot->Canopy = MeasureCanopy(Slot);
   if (Replacing == false) {
     (*CountPtr)++;
@@ -583,9 +656,16 @@ void StampPrefabIntoChunk(struct Chunk *ChunkVal, const Prefab *PrefabVal,
       continue;
     }
 
-    // Air is structurally 0; keep any terrain block already occupying the cell.
-    if (ChunkGetLocal(ChunkVal, LocalX, LocalY, LocalZ) != 0) {
-      continue;
+    // Air is structurally 0; keep any terrain block already occupying the
+    // cell, and water unless the prefab stands in it.
+    BlockID Existing = ChunkGetLocal(ChunkVal, LocalX, LocalY, LocalZ);
+    BlockID Block = Cell.BlockId;
+    if (Existing != 0) {
+      if (PrefabVal->MaxWaterDepth == 0 ||
+          Existing != TerrainFluidBlock(CAVE_FLUID_WATER)) {
+        continue;
+      }
+      Block = Cell.WetBlockId;
     }
     // A sky cube generated as uniform air takes a buffer only once a structure
     // from a neighbouring column actually reaches into it.
@@ -593,8 +673,82 @@ void StampPrefabIntoChunk(struct Chunk *ChunkVal, const Prefab *PrefabVal,
       return;
     }
 
-    (*ChunkVal->Blocks)[LocalX][LocalY][LocalZ] = Cell.BlockId;
-    ChunkVal->SolidBlockCount++;
+    (*ChunkVal->Blocks)[LocalX][LocalY][LocalZ] = Block;
+    ChunkVal->SolidBlockCount += (Existing == 0) ? 1 : 0;
+  }
+}
+
+void PrefabCellOffset(const Prefab *PrefabVal, int Index, int Orientation,
+                      int *OutDx, int *OutDy, int *OutDz) {
+  int AnchorX = 0;
+  int AnchorY = 0;
+  int AnchorZ = 0;
+  PrefabAnchor(PrefabVal, &AnchorX, &AnchorY, &AnchorZ);
+  PrefabCell Cell = PrefabVal->Cells[Index];
+  OrientOffset(Orientation, (int)Cell.X - AnchorX, (int)Cell.Z - AnchorZ,
+               OutDx, OutDz);
+  *OutDy = (int)Cell.Y - AnchorY;
+}
+
+bool PrefabAnchorTakesWater(const Prefab *PrefabVal, int Surface,
+                            int WaterLevel) {
+  if (PrefabVal->MaxWaterDepth > 0) {
+    return WaterLevel - Surface <= PrefabVal->MaxWaterDepth;
+  }
+  return Surface > WaterLevel;
+}
+
+void StampPrefabRoots(struct Chunk *ChunkVal, const Prefab *PrefabVal,
+                      int WorldOriginX, int WorldOriginY, int WorldOriginZ,
+                      int Orientation, PrefabTopFn TopAt, void *Context) {
+  if (ChunkVal == NULL || PrefabVal == NULL || PrefabVal->RootDepth == 0) {
+    return;
+  }
+  int AnchorX = 0;
+  int AnchorY = 0;
+  int AnchorZ = 0;
+  PrefabAnchor(PrefabVal, &AnchorX, &AnchorY, &AnchorZ);
+  int ChunkOriginX = ChunkVal->ChunkX * CHUNK_SIZE;
+  int ChunkOriginY = ChunkVal->ChunkY * CHUNK_SIZE;
+  int ChunkOriginZ = ChunkVal->ChunkZ * CHUNK_SIZE;
+  BlockID Water = TerrainFluidBlock(CAVE_FLUID_WATER);
+  for (int Idx = 0; Idx < PrefabVal->CellCount; Idx++) {
+    PrefabCell Cell = PrefabVal->Cells[Idx];
+    if (Cell.RootDepth == 0) {
+      continue;
+    }
+    int Dx = 0;
+    int Dz = 0;
+    OrientOffset(Orientation, (int)Cell.X - AnchorX, (int)Cell.Z - AnchorZ, &Dx,
+                 &Dz);
+    int LocalX = (WorldOriginX + Dx) - ChunkOriginX;
+    int LocalZ = (WorldOriginZ + Dz) - ChunkOriginZ;
+    int LegY = WorldOriginY + ((int)Cell.Y - AnchorY);
+    if (LocalX < 0 || LocalX >= CHUNK_SIZE || LocalZ < 0 ||
+        LocalZ >= CHUNK_SIZE || LegY - Cell.RootDepth > ChunkOriginY + CHUNK_SIZE - 1 ||
+        LegY - 1 < ChunkOriginY) {
+      continue;
+    }
+    // Everything between a leg above the terrain top and that top is air or
+    // water, in whichever cube it lies.
+    int Top = TopAt(WorldOriginX + Dx, WorldOriginZ + Dz, Context);
+    int Low = (Top + 1 > LegY - Cell.RootDepth) ? Top + 1 : LegY - Cell.RootDepth;
+    for (int Y = LegY - 1; Y >= Low; Y--) {
+      int LocalY = Y - ChunkOriginY;
+      if (LocalY < 0 || LocalY >= CHUNK_SIZE) {
+        continue;
+      }
+      BlockID Existing = ChunkGetLocal(ChunkVal, LocalX, LocalY, LocalZ);
+      if (Existing != 0 && Existing != Water) {
+        continue;
+      }
+      if (!PromoteChunkToDense(ChunkVal)) {
+        return;
+      }
+      (*ChunkVal->Blocks)[LocalX][LocalY][LocalZ] =
+          (Existing == 0) ? Cell.BlockId : Cell.WetBlockId;
+      ChunkVal->SolidBlockCount += (Existing == 0) ? 1 : 0;
+    }
   }
 }
 

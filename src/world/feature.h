@@ -32,6 +32,8 @@ typedef struct {
   int Footprint;
   int Below;
   int Above;
+  // Deepest water any prefab anchors under (Prefab MaxWaterDepth).
+  int WaterDepth;
 } PrefabReach;
 
 PrefabReach MaxPrefabReach(void);
@@ -92,15 +94,50 @@ bool ResolveStructureAt(int WorldX, int WorldZ, uint64_t Seed, int *OutBiomeId,
 // The terrain top the structure pass anchors at, through its per-thread memo.
 int FeatureTerrainTop(int WorldX, int WorldZ, uint64_t Seed);
 
+// What the pass stamps for grid cell (CellX, CellZ), from the pure path: the
+// anchor column, its terrain top, the prefab and its orientation code. False
+// when the cell places nothing.
+typedef struct {
+  int WorldX;
+  int WorldZ;
+  int Surface;
+  int Orientation;
+  const Prefab *Structure;
+} FeaturePlacement;
+
+bool FeatureCellPlacement(int CellX, int CellZ, uint64_t Seed,
+                          FeaturePlacement *Out);
+
 // Scatter single-block, biome-driven flora across this chunk's surface. Like
 // PlaceChunkFeatures it is deterministic in (worldX, worldZ, seed), writes only
 // this chunk's block data over air, and must run on the generate-only path. A
 // flora block is placed one voxel above the surface when the biome declares a
 // flora set, the surface is above its column's water level and is the biome's
 // own surface block, and both the surface and the voxel above it lie inside
-// this chunk. Column is the cache entry for this chunk's column; the water
-// levels come from it.
+// this chunk; a two-block plant also needs the voxel above that, else it grows
+// its one-block fallback. Column is the cache entry for this chunk's column;
+// the water levels come from it.
 void PlaceChunkFlora(Chunk *ChunkVal, const struct ColumnEntry *Column);
+
+// The foliage field on a chunk column's lattice corners, sampled on first use:
+// the ground cover zone interpolates it, so a cube pays FLORA_GRID^2 samples
+// instead of one per block column.
+enum {
+  FLORA_GRID = (CHUNK_SIZE / SHAPE_LATTICE_STEP) + 1
+};
+
+typedef struct {
+  float Foliage[FLORA_GRID][FLORA_GRID];
+  bool Ready;
+} FloraFoliage;
+
+// The ground cover zone of block column (Lx, Lz) of chunk column (ChunkX,
+// ChunkZ), whose surface biome is Biome. Foliage starts with Ready false and
+// is filled on the first call that needs it.
+FloraZone FeatureFloraZone(const BiomeType *Biome,
+                           const struct ColumnEntry *Column,
+                           FloraFoliage *Foliage, int ChunkX, int ChunkZ,
+                           int Lx, int Lz);
 
 // Finds the nearest placed structure whose prefab name matches PrefabName
 // within MaxRadius blocks of (StartX, StartZ), searching in concentric rings of

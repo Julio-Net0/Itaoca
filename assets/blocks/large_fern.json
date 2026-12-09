@@ -1,0 +1,12 @@
+{
+  "id": 658,
+  "name": "large_fern",
+  "displayName": "Large Fern",
+  "category": "natural",
+  "texTop": "large_fern_bottom",
+  "texBottom": "large_fern_bottom",
+  "texSide": "large_fern_bottom",
+  "tint": "grass",
+  "isTransparent": true,
+  "render": "cross"
+}

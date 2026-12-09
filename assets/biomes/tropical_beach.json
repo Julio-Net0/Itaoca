@@ -20,8 +20,16 @@
       "weight": 1
     }
   ],
-  "structureDensity": 0.02,
+  "structureDensity": 0.08,
   "structures": [
+    {
+      "prefab": "palm",
+      "weight": 2
+    },
+    {
+      "prefab": "palm_tall",
+      "weight": 1
+    },
     {
       "prefab": "jungle_bush",
       "weight": 1

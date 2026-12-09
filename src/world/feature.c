@@ -171,7 +171,7 @@ static int PickOrientation(const Prefab *PrefabVal, uint64_t Hash) {
 }
 
 PrefabReach MaxPrefabReach(void) {
-  PrefabReach Reach = {0, 0, 0};
+  PrefabReach Reach = {0, 0, 0, 0};
   int Count = GetLoadedPrefabsCount();
   for (int Idx = 0; Idx < Count; Idx++) {
     const Prefab *PrefabVal = GetPrefabByIndex(Idx);
@@ -182,9 +182,13 @@ PrefabReach MaxPrefabReach(void) {
                                                         : PrefabVal->SizeZ;
     int AnchorY = PrefabVal->HasOrigin ? PrefabVal->OriginY : 0;
     int Above = PrefabVal->SizeY - 1 - AnchorY;
+    int Below = AnchorY + PrefabVal->RootDepth;
     Reach.Footprint = (Footprint > Reach.Footprint) ? Footprint : Reach.Footprint;
-    Reach.Below = (AnchorY > Reach.Below) ? AnchorY : Reach.Below;
+    Reach.Below = (Below > Reach.Below) ? Below : Reach.Below;
     Reach.Above = (Above > Reach.Above) ? Above : Reach.Above;
+    Reach.WaterDepth = (PrefabVal->MaxWaterDepth > Reach.WaterDepth)
+                           ? PrefabVal->MaxWaterDepth
+                           : Reach.WaterDepth;
   }
   return Reach;
 }
@@ -404,7 +408,9 @@ static bool ResolveCandidateFresh(int CellX, int CellZ, uint64_t Seed,
   Ground.WaterLevel = (Cache != NULL)
                           ? CachedWaterLevel(Cache, WorldX, WorldZ, Seed)
                           : GetColumnWaterLevel(WorldX, WorldZ, Seed);
-  if (Out->Surface <= Ground.WaterLevel || SolidBelow < GROUND_THICKNESS - 1) {
+  if (!PrefabAnchorTakesWater(Out->Structure, Out->Surface,
+                              Ground.WaterLevel) ||
+      SolidBelow < GROUND_THICKNESS - 1) {
     return false;
   }
   return GroundTakes(Out->Structure, WorldX, WorldZ, Biome, &Ground, Seed);
@@ -412,6 +418,11 @@ static bool ResolveCandidateFresh(int CellX, int CellZ, uint64_t Seed,
 
 static bool ResolveCandidate(int CellX, int CellZ, uint64_t Seed,
                              ColumnCache *Cache, StructureCandidate *Out);
+
+static int RootTopAt(int WorldX, int WorldZ, void *Context) {
+  return CachedTerrainTop(WorldX, WorldZ, *(const uint64_t *)Context, NULL,
+                          NULL);
+}
 
 void PlaceChunkFeatures(Chunk *ChunkVal, ColumnCache *Cache, bool AllowSkip) {
   uint64_t Seed = GetWorldSeed();
@@ -452,6 +463,7 @@ void PlaceChunkFeatures(Chunk *ChunkVal, ColumnCache *Cache, bool AllowSkip) {
       int AnchorY = Structure->HasOrigin ? Structure->OriginY : 0;
       int StampLow = Candidate.Surface + 1 - AnchorY;
       int StampHigh = StampLow + Structure->SizeY - 1;
+      StampLow -= Structure->RootDepth;
       if (StampHigh < BaseY || StampLow > TopY) {
         continue;
       }
@@ -467,6 +479,9 @@ void PlaceChunkFeatures(Chunk *ChunkVal, ColumnCache *Cache, bool AllowSkip) {
       StampPrefabIntoChunk(ChunkVal, Structure, Candidate.WorldX,
                            Candidate.Surface + 1, Candidate.WorldZ,
                            Orientation);
+      StampPrefabRoots(ChunkVal, Structure, Candidate.WorldX,
+                       Candidate.Surface + 1, Candidate.WorldZ, Orientation,
+                       RootTopAt, &Seed);
     }
   }
 }
@@ -524,6 +539,23 @@ bool ResolveStructureAt(int WorldX, int WorldZ, uint64_t Seed, int *OutBiomeId,
 
 int FeatureTerrainTop(int WorldX, int WorldZ, uint64_t Seed) {
   return CachedTerrainTop(WorldX, WorldZ, Seed, NULL, NULL);
+}
+
+bool FeatureCellPlacement(int CellX, int CellZ, uint64_t Seed,
+                          FeaturePlacement *Out) {
+  StructureCandidate Candidate;
+  if (!ResolveCandidate(CellX, CellZ, Seed, NULL, &Candidate)) {
+    return false;
+  }
+  *Out = (FeaturePlacement){
+      .WorldX = Candidate.WorldX,
+      .WorldZ = Candidate.WorldZ,
+      .Surface = Candidate.Surface,
+      .Orientation = PickOrientation(
+          Candidate.Structure, HashCell(Candidate.WorldX, Candidate.WorldZ,
+                                        Seed ^ STRUCTURE_ORIENT_SALT)),
+      .Structure = Candidate.Structure};
+  return true;
 }
 
 bool FindDisplacedStructureAnchor(int CellRadius, int MinGap, uint64_t Seed,
@@ -716,21 +748,94 @@ ExitPrefabSearch:
 #define FLORA_EXIST_SALT 0xF10A0DEC0DE00001ULL
 #define FLORA_KIND_SALT 0xF10A0DEC0DE00002ULL
 
-// Pick a flora block from the biome's weighted set using a hash draw. Assumes
-// FloraCount > 0 and FloraTotalWeight > 0.
-static int PickFloraBlock(const BiomeType *Biome, uint64_t Hash) {
+static bool FloraGrowsIn(const BiomeFloraEntry *Entry, FloraZone Zone) {
+  return Zone == FLORA_ZONE_ANY || Entry->Zone == FLORA_ZONE_ANY ||
+         Entry->Zone == Zone;
+}
+
+// Pick a flora kind of Zone from the biome's weighted set using a hash draw.
+// Assumes FloraZoneWeight[Zone] > 0.
+static const BiomeFloraEntry *PickFlora(const BiomeType *Biome, FloraZone Zone,
+                                        uint64_t Hash) {
   int Count = Biome->FloraCount;
   if (Count > MAX_BIOME_FLORA) {
     Count = MAX_BIOME_FLORA;
   }
-  int Roll = (int)(Hash % (uint64_t)Biome->FloraTotalWeight);
+  int Roll = (int)(Hash % (uint64_t)Biome->FloraZoneWeight[Zone]);
+  const BiomeFloraEntry *Last = &Biome->Flora[0];
   for (int Idx = 0; Idx < Count; Idx++) {
-    Roll -= Biome->Flora[Idx].Weight;
+    const BiomeFloraEntry *Entry = &Biome->Flora[Idx];
+    if (!FloraGrowsIn(Entry, Zone)) {
+      continue;
+    }
+    Last = Entry;
+    Roll -= Entry->Weight;
     if (Roll < 0) {
-      return Biome->Flora[Idx].BlockId;
+      return Entry;
     }
   }
-  return Biome->Flora[0].BlockId;
+  return Last;
+}
+
+static float FloraLerp(float From, float To, float Fraction) {
+  return From + ((To - From) * Fraction);
+}
+
+FloraZone FeatureFloraZone(const BiomeType *Biome, const ColumnEntry *Column,
+                           FloraFoliage *Foliage, int ChunkX, int ChunkZ,
+                           int Lx, int Lz) {
+  if (!Biome->HasForest) {
+    return FLORA_ZONE_ANY;
+  }
+  uint64_t Seed = GetWorldSeed();
+  if (!Foliage->Ready) {
+    for (int Gx = 0; Gx < FLORA_GRID; Gx++) {
+      for (int Gz = 0; Gz < FLORA_GRID; Gz++) {
+        Foliage->Foliage[Gx][Gz] =
+            SurfaceFoliage((ChunkX * CHUNK_SIZE) + (Gx * SHAPE_LATTICE_STEP),
+                           (ChunkZ * CHUNK_SIZE) + (Gz * SHAPE_LATTICE_STEP),
+                           Seed);
+      }
+    }
+    Foliage->Ready = true;
+  }
+  int Cx = Lx / SHAPE_LATTICE_STEP;
+  int Cz = Lz / SHAPE_LATTICE_STEP;
+  float Fx = (float)(Lx % SHAPE_LATTICE_STEP) / (float)SHAPE_LATTICE_STEP;
+  float Fz = (float)(Lz % SHAPE_LATTICE_STEP) / (float)SHAPE_LATTICE_STEP;
+  float Corners[2][2][2];
+  for (int Dx = 0; Dx < 2; Dx++) {
+    for (int Dz = 0; Dz < 2; Dz++) {
+      Corners[0][Dx][Dz] = Foliage->Foliage[Cx + Dx][Cz + Dz];
+      Corners[1][Dx][Dz] = Column->SurfaceCorners[Cx + Dx][Cz + Dz].Mountain;
+    }
+  }
+  float Value[2];
+  for (int Kind = 0; Kind < 2; Kind++) {
+    float Near = FloraLerp(Corners[Kind][0][0], Corners[Kind][1][0], Fx);
+    float Far = FloraLerp(Corners[Kind][0][1], Corners[Kind][1][1], Fx);
+    Value[Kind] = FloraLerp(Near, Far, Fz);
+  }
+  return SurfaceFloraZone(Biome, Value[0], Value[1]);
+}
+
+// Writes the flora kind Entry above the ground at Ly of the cube: its top half
+// too when the cube has air for it, else its fallback.
+static void GrowFlora(Chunk *ChunkVal, int Lx, int Ly, int Lz,
+                      const BiomeFloraEntry *Entry) {
+  int Block = Entry->BlockId;
+  if (Entry->TopId >= 0) {
+    if (Ly + 2 < CHUNK_SIZE && ChunkGetLocal(ChunkVal, Lx, Ly + 2, Lz) == 0) {
+      (*ChunkVal->Blocks)[Lx][Ly + 2][Lz] = (BlockID)Entry->TopId;
+      ChunkVal->SolidBlockCount++;
+    } else {
+      Block = Entry->FallbackId;
+    }
+  }
+  if (Block >= 0) {
+    (*ChunkVal->Blocks)[Lx][Ly + 1][Lz] = (BlockID)Block;
+    ChunkVal->SolidBlockCount++;
+  }
 }
 
 void PlaceChunkFlora(Chunk *ChunkVal, const ColumnEntry *Column) {
@@ -751,6 +856,7 @@ void PlaceChunkFlora(Chunk *ChunkVal, const ColumnEntry *Column) {
     return;
   }
 
+  FloraFoliage Foliage = {.Ready = false};
   for (int Lx = 0; Lx < CHUNK_SIZE; Lx++) {
     for (int Lz = 0; Lz < CHUNK_SIZE; Lz++) {
       // The highest block of the biome's surface or patch block with air above
@@ -773,16 +879,18 @@ void PlaceChunkFlora(Chunk *ChunkVal, const ColumnEntry *Column) {
           continue;
         }
         if (Biome->FloraCount > 0 && Biome->FloraTotalWeight > 0) {
+          FloraZone Zone =
+              FeatureFloraZone(Biome, Column, &Foliage, ChunkVal->ChunkX,
+                               ChunkVal->ChunkZ, Lx, Lz);
           int WorldX = (ChunkVal->ChunkX * CHUNK_SIZE) + Lx;
           int WorldZ = (ChunkVal->ChunkZ * CHUNK_SIZE) + Lz;
           uint64_t ExistHash = HashCell(WorldX, WorldZ, Seed ^ FLORA_EXIST_SALT);
           float Roll = (float)(ExistHash & MASK16) / DENSITY_SCALE;
-          if (Roll < Biome->FloraDensity) {
+          if (Biome->FloraZoneWeight[Zone] > 0 &&
+              Roll < Biome->FloraZoneDensity[Zone]) {
             uint64_t KindHash =
                 HashCell(WorldX, WorldZ, Seed ^ FLORA_KIND_SALT);
-            (*ChunkVal->Blocks)[Lx][Ly + 1][Lz] =
-                (BlockID)PickFloraBlock(Biome, KindHash);
-            ChunkVal->SolidBlockCount++;
+            GrowFlora(ChunkVal, Lx, Ly, Lz, PickFlora(Biome, Zone, KindHash));
           }
         }
         break;

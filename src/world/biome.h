@@ -41,7 +41,7 @@ enum {
   MAX_BIOME_NAME_SIZE = 32,
   MAX_BIOME_FAMILY_SIZE = 16,
   // Upper bound on distinct flora kinds a single biome can scatter.
-  MAX_BIOME_FLORA = 8,
+  MAX_BIOME_FLORA = 12,
   // Upper bound on distinct prefab structures a single biome can place.
   MAX_BIOME_STRUCTURES = 8,
   // Upper bound on the parents a sub-biome can be carved out of.
@@ -79,12 +79,28 @@ typedef struct {
   float Depth;
 } BiomeClimate;
 
+// Where a column lies against its biome's forest patches, for the ground
+// cover: ANY for biomes without forest keys; EDGE within the foliage edge band
+// around the patch border (world/surface_rules.h).
+typedef enum {
+  FLORA_ZONE_ANY = 0,
+  FLORA_ZONE_CLEARING,
+  FLORA_ZONE_EDGE,
+  FLORA_ZONE_FOREST,
+  FLORA_ZONE_COUNT
+} FloraZone;
+
 // One flora kind a biome can grow, with its relative selection weight. Block
 // names are resolved to registry ids at load time so placement never compares
-// strings.
+// strings. A two-block plant has a TopId above BlockId; where the cube has no
+// room for the top it grows FallbackId instead (nothing when -1). Zone limits
+// the kind to one ground cover zone; FLORA_ZONE_ANY grows in every zone.
 typedef struct {
   int BlockId;
+  int TopId;
+  int FallbackId;
   int Weight;
+  FloraZone Zone;
 } BiomeFloraEntry;
 
 // One surface patch kind: a block replacing the dry surface block on an area
@@ -132,6 +148,11 @@ typedef struct {
   int FloraCount;
   int FloraTotalWeight;
   float FloraDensity;
+  // Per ground cover zone: the share of eligible columns that grow flora
+  // (FloraDensity unless "floraZones" sets it) and the summed weight of the
+  // kinds that grow there.
+  float FloraZoneDensity[FLORA_ZONE_COUNT];
+  int FloraZoneWeight[FLORA_ZONE_COUNT];
   // Optional structure set: weighted prefabs stamped on this biome's surface by
   // the feature pass. StructureCount 0 leaves the biome bare. StructureDensity
   // is the fraction of eligible candidate columns that receive a structure, in

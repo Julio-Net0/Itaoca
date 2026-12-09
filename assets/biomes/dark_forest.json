@@ -13,41 +13,85 @@
   "grassTint": [80, 122, 50],
   "foliageTint": [58, 104, 30],
   "previewColor": [30, 70, 20],
-  "floraDensity": 0.2,
+  "floraDensity": 0.3,
+  "floraZones": {
+    "clearing": 0.4,
+    "edge": 0.35,
+    "forest": 0.3
+  },
   "flora": [
     {
       "block": "TallGrass",
-      "weight": 6
+      "weight": 3
+    },
+    {
+      "block": "tall_grass_double",
+      "top": "tall_grass_double_top",
+      "fallback": "TallGrass",
+      "where": "clearing",
+      "weight": 3
+    },
+    {
+      "block": "rose_bush",
+      "top": "rose_bush_top",
+      "fallback": "Flower2",
+      "where": "clearing",
+      "weight": 1
+    },
+    {
+      "block": "peony",
+      "top": "peony_top",
+      "fallback": "Flower2",
+      "where": "clearing",
+      "weight": 1
+    },
+    {
+      "block": "lilac",
+      "top": "lilac_top",
+      "fallback": "allium",
+      "where": "clearing",
+      "weight": 1
+    },
+    {
+      "block": "bush",
+      "where": "edge",
+      "weight": 3
     },
     {
       "block": "fern",
-      "weight": 2
+      "where": "forest",
+      "weight": 4
+    },
+    {
+      "block": "large_fern",
+      "top": "large_fern_top",
+      "fallback": "fern",
+      "where": "forest",
+      "weight": 3
     },
     {
       "block": "brown_mushroom",
+      "where": "forest",
       "weight": 2
     },
     {
       "block": "red_mushroom",
+      "where": "forest",
       "weight": 2
     }
   ],
   "forestShare": 0.83,
-  "forestDensity": 0.93,
+  "forestDensity": 0.78,
   "clearingDensity": 0.05,
   "structureDensity": 0.85,
   "structures": [
     {
+      "prefab": "dark_oak",
+      "weight": 6
+    },
+    {
       "prefab": "oak_large",
-      "weight": 4
-    },
-    {
-      "prefab": "swamp_oak",
-      "weight": 2
-    },
-    {
-      "prefab": "oak_medium",
-      "weight": 2
+      "weight": 1
     }
   ]
 }

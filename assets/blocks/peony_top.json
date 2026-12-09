@@ -1,0 +1,11 @@
+{
+  "id": 657,
+  "name": "peony_top",
+  "displayName": "Peony",
+  "category": "natural",
+  "texTop": "peony_top",
+  "texBottom": "peony_top",
+  "texSide": "peony_top",
+  "isTransparent": true,
+  "render": "cross"
+}

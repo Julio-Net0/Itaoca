@@ -1,0 +1,11 @@
+{
+  "id": 650,
+  "name": "sunflower",
+  "displayName": "Sunflower",
+  "category": "natural",
+  "texTop": "sunflower_bottom",
+  "texBottom": "sunflower_bottom",
+  "texSide": "sunflower_bottom",
+  "isTransparent": true,
+  "render": "cross"
+}

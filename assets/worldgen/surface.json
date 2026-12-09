@@ -65,7 +65,8 @@
     },
     "ramp": 0.08,
     "mountain": 0.3,
-    "slopeFade": 0.5
+    "slopeFade": 0.5,
+    "edge": 0.06
   },
   "treeline": {
     "start": 0.2,

@@ -74,6 +74,8 @@ typedef struct {
   // mountainness, against 1 - forestShare, blended over FoliageRamp.
   float FoliageRamp;
   float FoliageMountain;
+  // Half width, in foliage units, of the ground cover's edge zone.
+  float FoliageEdge;
   // Trees thin out from TreeSlopeFade times the biome's treeMaxSlope to none
   // at that limit, on the steeper of the lattice and the block slope.
   float TreeSlopeFade;
@@ -214,6 +216,7 @@ static void ParseParams(const cJSON *Json, SurfaceParams *Out) {
       .PatchDither = ReadNumber(Json, "patchDither", 0.0F),
       .FoliageRamp = ReadNumber(Foliage, "ramp", 0.0F),
       .FoliageMountain = ReadNumber(Foliage, "mountain", 0.0F),
+      .FoliageEdge = ReadNumber(Foliage, "edge", 0.0F),
       .TreeSlopeFade = ReadNumber(Foliage, "slopeFade", 1.0F),
       .TreelineStart = ReadNumber(Treeline, "start", 0.0F),
       .TreelineFull = ReadNumber(Treeline, "full", 0.0F),
@@ -562,6 +565,28 @@ bool SurfaceIsPatchBlock(const BiomeType *Biome, int BlockId) {
 
 int SurfaceSnowBlockId(void) { return GetSurfaceState()->SnowBlockId; }
 
+float SurfaceFoliage(int X, int Z, uint64_t Seed) {
+  const SurfaceState *State = GetSurfaceState();
+  double Value =
+      NoiseSampleGrad2D(State->FoliageField, Seed, X, Z, 0.0, 0.0).Value;
+  return (float)NoiseCdfToUniform(&State->FoliageCdf, Value);
+}
+
+FloraZone SurfaceFloraZone(const BiomeType *Biome, float Foliage,
+                           float Mountain) {
+  const SurfaceState *State = GetSurfaceState();
+  if (!Biome->HasForest || !State->Loaded) {
+    return FLORA_ZONE_ANY;
+  }
+  const SurfaceParams *P = &State->Params;
+  float Inside = Foliage - (P->FoliageMountain * Mountain) -
+                 (1.0F - Biome->ForestShare);
+  if (Inside > P->FoliageEdge) {
+    return FLORA_ZONE_FOREST;
+  }
+  return (Inside < -P->FoliageEdge) ? FLORA_ZONE_CLEARING : FLORA_ZONE_EDGE;
+}
+
 float SurfaceTreeDensity(const BiomeType *Biome, const SurfaceColumn *Column,
                          int X, int Z, uint64_t Seed) {
   const float HALF = 0.5F;
@@ -574,10 +599,8 @@ float SurfaceTreeDensity(const BiomeType *Biome, const SurfaceColumn *Column,
            (float)Biome->StructureTotalWeight;
   }
   const SurfaceParams *P = &State->Params;
-  double Value =
-      NoiseSampleGrad2D(State->FoliageField, Seed, X, Z, 0.0, 0.0).Value;
-  float Foliage = (float)NoiseCdfToUniform(&State->FoliageCdf, Value) -
-                  (P->FoliageMountain * Column->Mountain);
+  float Foliage =
+      SurfaceFoliage(X, Z, Seed) - (P->FoliageMountain * Column->Mountain);
   float Edge = 1.0F - Biome->ForestShare;
   float Forest = SmoothStep(Edge - (HALF * P->FoliageRamp),
                             Edge + (HALF * P->FoliageRamp), Foliage);

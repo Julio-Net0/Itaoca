@@ -29,7 +29,7 @@ enum {
   // Incremented by every change that alters generated terrain. Saved in
   // level.bin so a world from another generator is moved aside instead of
   // regenerating seams next to its saved chunks.
-  WORLDGEN_VERSION = 18
+  WORLDGEN_VERSION = 19
 };
 
 typedef BlockID DenseBlockBuffer[CHUNK_SIZE][CHUNK_SIZE][CHUNK_SIZE];

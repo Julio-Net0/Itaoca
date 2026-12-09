@@ -408,6 +408,7 @@ static void StampCanopies(LodGenScratch *S, int Level, int OriginX, int OriginZ,
   if (Reach == 0) {
     return;
   }
+  int WaterDepth = MaxPrefabReach().WaterDepth;
   int Width = LOD_SECTION_SIZE << Level;
   int MinX = OriginX - Reach;
   int MaxX = OriginX + Width - 1 + Reach;
@@ -431,7 +432,7 @@ static void StampCanopies(LodGenScratch *S, int Level, int OriginX, int OriginZ,
       int B = ClampInt(LodFloorShift(WorldZ - OriginZ, Level) + 1, 0, RING_COLUMNS - 1);
       int Base = AnchorTop(S, Level, A, B, WorldX - OriginX, WorldZ - OriginZ);
       int Water = GetColumnWaterLevel(WorldX, WorldZ, Seed);
-      if (Base <= Water) {
+      if (Water - Base > WaterDepth) {
         continue;
       }
       const ColumnInfo *Home =
@@ -442,7 +443,8 @@ static void StampCanopies(LodGenScratch *S, int Level, int OriginX, int OriginZ,
                               .Slope = Home->Slope};
       const Prefab *Tree =
           FeatureRollStructure(WorldX, WorldZ, Home->Surface, &Ground, Seed);
-      if (Tree == NULL || !Tree->Canopy.HasCanopy) {
+      if (Tree == NULL || !Tree->Canopy.HasCanopy ||
+          !PrefabAnchorTakesWater(Tree, Base, Water)) {
         continue;
       }
       StampCanopy(S, Level, OriginX, OriginZ, WorldX, WorldZ, Base, &Tree->Canopy,
@@ -472,6 +474,8 @@ typedef struct {
   // which an anchor's canopy reaches into it there.
   float ReachArea[CANOPY_PAST_LAYERS];
   int Weight;
+  // Deepest water a canopy prefab of the biome anchors under.
+  int WaterDepth;
 } BiomeCanopy;
 
 static void MeasureBiomeCanopy(const BiomeType *Biome, BiomeCanopy *Out) {
@@ -492,6 +496,7 @@ static void MeasureBiomeCanopy(const BiomeType *Biome, BiomeCanopy *Out) {
     }
     const PrefabCanopy *Canopy = &PrefabVal->Canopy;
     Out->Weight += Weight;
+    Out->WaterDepth = MaxInt(Out->WaterDepth, PrefabVal->MaxWaterDepth);
     // The crown's layers from Past up stand past the top voxel, stamped as
     // wide as the one of them nearest the widest layer.
     for (int Past = 0; Past < CANOPY_PAST_LAYERS; Past++) {
@@ -550,6 +555,12 @@ static const Prefab *PickCanopyPrefab(const BiomeCanopy *Stats, uint64_t Roll) {
   return NULL;
 }
 
+// Whether a tree of the biome anchors on ground at Top under water level
+// Water, as PrefabAnchorTakesWater decides for its prefabs.
+static bool CanopyAnchorTakes(const BiomeCanopy *Stats, int Top, int Water) {
+  return (Stats->WaterDepth > 0) ? Water - Top <= Stats->WaterDepth : Top > Water;
+}
+
 static uint64_t CanopyHash(int Level, int VoxelX, int VoxelZ, uint64_t Seed) {
   const uint64_t PRIME_X = 0x9E3779B97F4A7C15ULL;
   const uint64_t PRIME_Z = 0xC2B2AE3D27D4EB4FULL;
@@ -565,13 +576,10 @@ static void TintCanopies(LodGenScratch *S, int Level, int X, int Z, uint64_t See
     for (int K = 0; K < LOD_SECTION_SIZE; K++) {
       ColumnInfo *Info = &S->Info[I][K];
       const ColumnTop *Column = &S->Columns[I + 1][K + 1];
-      if (Column->Top <= Column->Water) {
-        continue;
-      }
       if (Info->Surface != Stats.Biome) {
         MeasureBiomeCanopy(Info->Surface, &Stats);
       }
-      if (Stats.Weight == 0) {
+      if (Stats.Weight == 0 || !CanopyAnchorTakes(&Stats, Column->Top, Column->Water)) {
         continue;
       }
       int VoxelX = (X * LOD_SECTION_SIZE) + I;
@@ -583,7 +591,7 @@ static void TintCanopies(LodGenScratch *S, int Level, int X, int Z, uint64_t See
       for (int Corner = 0; Corner < VOXEL_CORNERS; Corner++) {
         int A = I + 1 + (Corner & 1);
         int B = K + 1 + (Corner >> 1);
-        Dry += (S->CornerTops[A][B] > S->CornerWater[A][B]) ? 1 : 0;
+        Dry += CanopyAnchorTakes(&Stats, S->CornerTops[A][B], S->CornerWater[A][B]) ? 1 : 0;
       }
       float Keep = SurfaceTreeKeep(Info->Surface, &Info->Ground, Column->Top,
                                    Column->Water, Info->Slope) *

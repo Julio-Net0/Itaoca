@@ -4,6 +4,7 @@
 #include "core/noise.h"
 #include "persistence/world_save.h"
 #include "server/noise_selftest.h"
+#include "world/cave_fields.h"
 #include "world/chunk.h"
 #include "world/coast_features.h"
 #include "world/feature.h"
@@ -16,6 +17,7 @@
 #include "world/terrain_shape.h"
 #include "world/worldgen_column_cache.h"
 #include "world/worldgen_strata.h"
+#include <limits.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -1647,6 +1649,249 @@ static bool CheckSpawnOnLand(void) {
   return true;
 }
 
+// Trees with root legs (prefab "rootBlocks"): every one anchors under water no
+// deeper than its prefab allows, and every leg standing above the ground
+// reaches it, read from generated cubes.
+enum {
+  ROOT_SEARCH_RADIUS = 32768,
+  ROOT_CELL_REACH = 24,
+  ROOT_MAX_TREES = 24
+};
+
+typedef struct {
+  int Trees;
+  int Wet;
+  int Legs;
+  int Grounded;
+  int Floating;
+} RootTally;
+
+static int FindRootBiome(void) {
+  for (int Id = 0; Id < BIOME_REGISTRY_SIZE; Id++) {
+    const BiomeType *Biome = GetBiomeDef(Id);
+    for (int Idx = 0; Biome != NULL && Biome->Id == Id &&
+                      Idx < Biome->StructureCount && Idx < MAX_BIOME_STRUCTURES;
+         Idx++) {
+      const Prefab *PrefabVal =
+          GetPrefabByIndex(Biome->Structures[Idx].PrefabIndex);
+      if (PrefabVal != NULL && PrefabVal->RootDepth > 0) {
+        return Id;
+      }
+    }
+  }
+  return -1;
+}
+
+static BlockID BlockAtWorld(SelfTestScratch *Scratch, int X, int Y, int Z,
+                            uint64_t Seed) {
+  int ChunkX = FloorDivChunk(X);
+  int ChunkY = FloorDivChunk(Y);
+  int ChunkZ = FloorDivChunk(Z);
+  Chunk *Cube = Scratch->Uncached;
+  if (Cube->ChunkX != ChunkX || Cube->ChunkY != ChunkY ||
+      Cube->ChunkZ != ChunkZ) {
+    const ColumnEntry *Entry = ColumnCacheLookup(
+        GetColumnCache(COLUMN_CACHE_MAIN_SLOT), ChunkX, ChunkZ, Seed);
+    (void)GenerateCube(Cube, ChunkX, ChunkY, ChunkZ, Entry, true, (float *)0);
+  }
+  return ChunkGetLocal(Cube, X - (ChunkX * CHUNK_SIZE),
+                       Y - (ChunkY * CHUNK_SIZE), Z - (ChunkZ * CHUNK_SIZE));
+}
+
+// Follows a leg down from LegY through its root blocks: grounded when the
+// first other block is neither air nor water (a leg inside the ground counts
+// too).
+static void CheckLeg(SelfTestScratch *Scratch, const PrefabCell *Cell, int X,
+                     int LegY, int Z, uint64_t Seed, RootTally *Tally) {
+  BlockID Water = TerrainFluidBlock(CAVE_FLUID_WATER);
+  int Y = LegY;
+  BlockID Block = BlockAtWorld(Scratch, X, Y, Z, Seed);
+  while ((Block == Cell->BlockId || Block == Cell->WetBlockId) &&
+         Y > LegY - Cell->RootDepth - 1) {
+    Y--;
+    Block = BlockAtWorld(Scratch, X, Y, Z, Seed);
+  }
+  Tally->Legs++;
+  if (Block != BLOCK_ID_AIR && Block != Water) {
+    Tally->Grounded++;
+  } else {
+    Tally->Floating++;
+    LogError("WORLDGEN_TEST: root leg at (%d, %d, %d) ends over %s at y %d", X,
+             LegY, Z, (Block == Water) ? "water" : "air", Y);
+  }
+}
+
+static bool CheckRootTree(SelfTestScratch *Scratch,
+                          const FeaturePlacement *Place, uint64_t Seed,
+                          RootTally *Tally) {
+  const Prefab *Tree = Place->Structure;
+  int Water = GetColumnWaterLevel(Place->WorldX, Place->WorldZ, Seed);
+  if (Water - Place->Surface > Tree->MaxWaterDepth) {
+    LogError("WORLDGEN_TEST: FAIL %s at (%d, %d) anchors %d blocks under "
+             "water, deeper than %d",
+             Tree->Name, Place->WorldX, Place->WorldZ, Water - Place->Surface,
+             Tree->MaxWaterDepth);
+    return false;
+  }
+  Tally->Trees++;
+  Tally->Wet += (Water - Place->Surface >= 1) ? 1 : 0;
+  for (int Idx = 0; Idx < Tree->CellCount; Idx++) {
+    if (Tree->Cells[Idx].RootDepth == 0) {
+      continue;
+    }
+    int Dx = 0;
+    int Dy = 0;
+    int Dz = 0;
+    PrefabCellOffset(Tree, Idx, Place->Orientation, &Dx, &Dy, &Dz);
+    CheckLeg(Scratch, &Tree->Cells[Idx], Place->WorldX + Dx,
+             Place->Surface + 1 + Dy, Place->WorldZ + Dz, Seed, Tally);
+  }
+  return true;
+}
+
+// A rooted prefab stamped into a synthetic cube of stone up to WET_GROUND,
+// water up to WET_LEVEL and air above, anchored WET_LIFT blocks above the
+// ground: it replaces the water it stands in, with its wet blocks, and its
+// legs reach down to the stone.
+enum {
+  WET_GROUND = 1,
+  WET_LEVEL = 5,
+  WET_LIFT = 3,
+  WET_ANCHOR = CHUNK_SIZE / 2
+};
+
+static int WetTopAt(int X, int Z, void *Context) {
+  (void)X;
+  (void)Z;
+  (void)Context;
+  return WET_GROUND;
+}
+
+static const Prefab *FindRootPrefab(void) {
+  for (int Idx = 0; Idx < GetLoadedPrefabsCount(); Idx++) {
+    const Prefab *PrefabVal = GetPrefabByIndex(Idx);
+    if (PrefabVal != NULL && PrefabVal->RootDepth > WET_LIFT &&
+        PrefabVal->MaxWaterDepth > 0) {
+      return PrefabVal;
+    }
+  }
+  return NULL;
+}
+
+static bool CheckWetStamp(SelfTestScratch *Scratch) {
+  const Prefab *Tree = FindRootPrefab();
+  if (Tree == NULL) {
+    LogInfo("WORLDGEN_TEST: no prefab stands in water, wet stamping unchecked");
+    return true;
+  }
+  BlockID Water = TerrainFluidBlock(CAVE_FLUID_WATER);
+  Chunk *Cube = Scratch->PerBlock;
+  Cube->ChunkX = 0;
+  Cube->ChunkY = 0;
+  Cube->ChunkZ = 0;
+  Cube->SolidBlockCount = 0;
+  for (int X = 0; X < CHUNK_SIZE; X++) {
+    for (int Y = 0; Y < CHUNK_SIZE; Y++) {
+      for (int Z = 0; Z < CHUNK_SIZE; Z++) {
+        BlockID Block = (Y <= WET_LEVEL) ? Water : BLOCK_ID_AIR;
+        if (Y <= WET_GROUND) {
+          Block = TerrainStoneBlockId();
+        }
+        (*Cube->Blocks)[X][Y][Z] = Block;
+        Cube->SolidBlockCount += (Block != BLOCK_ID_AIR) ? 1 : 0;
+      }
+    }
+  }
+  int AnchorY = WET_GROUND + 1 + WET_LIFT;
+  StampPrefabIntoChunk(Cube, Tree, WET_ANCHOR, AnchorY, WET_ANCHOR, 0);
+  StampPrefabRoots(Cube, Tree, WET_ANCHOR, AnchorY, WET_ANCHOR, 0, WetTopAt,
+                   NULL);
+  int Wet = 0;
+  int Legs = 0;
+  for (int Idx = 0; Idx < Tree->CellCount; Idx++) {
+    const PrefabCell *Cell = &Tree->Cells[Idx];
+    int Dx = 0;
+    int Dy = 0;
+    int Dz = 0;
+    PrefabCellOffset(Tree, Idx, 0, &Dx, &Dy, &Dz);
+    int X = WET_ANCHOR + Dx;
+    int Y = AnchorY + Dy;
+    int Z = WET_ANCHOR + Dz;
+    if (X < 0 || X >= CHUNK_SIZE || Y < 0 || Y >= CHUNK_SIZE || Z < 0 ||
+        Z >= CHUNK_SIZE || Y > WET_LEVEL) {
+      continue;
+    }
+    if (ChunkGetLocal(Cube, X, Y, Z) != Cell->WetBlockId) {
+      LogError("WORLDGEN_TEST: FAIL %s cell (%d, %d, %d) under water holds "
+               "block %d, not its wet block %d",
+               Tree->Name, X, Y, Z, ChunkGetLocal(Cube, X, Y, Z),
+               Cell->WetBlockId);
+      return false;
+    }
+    Wet++;
+    for (int Down = Y - 1; Cell->RootDepth > 0 && Down > WET_GROUND; Down--) {
+      if (ChunkGetLocal(Cube, X, Down, Z) != Cell->WetBlockId) {
+        LogError("WORLDGEN_TEST: FAIL %s leg at (%d, %d, %d) stops above the "
+                 "ground at y %d",
+                 Tree->Name, X, Y, Z, Down);
+        return false;
+      }
+    }
+    Legs += (Cell->RootDepth > 0) ? 1 : 0;
+  }
+  if (Wet == 0 || Legs == 0) {
+    LogError("WORLDGEN_TEST: FAIL %s stamped no cell under water", Tree->Name);
+    return false;
+  }
+  LogInfo("WORLDGEN_TEST: ok %s stamped %d cells over water as wet blocks and "
+          "%d legs down to the ground",
+          Tree->Name, Wet, Legs);
+  return true;
+}
+
+static bool CheckRootLegs(SelfTestScratch *Scratch, uint64_t Seed) {
+  int BiomeId = FindRootBiome();
+  int FoundX = 0;
+  int FoundZ = 0;
+  float Distance = 0.0F;
+  if (BiomeId < 0 || !FindBiomeLocation(BiomeId, 0, 0, ROOT_SEARCH_RADIUS,
+                                         Seed, &FoundX, &FoundZ, &Distance)) {
+    LogInfo("WORLDGEN_TEST: no biome with rooted trees within %d blocks, root "
+            "legs unchecked",
+            ROOT_SEARCH_RADIUS);
+    return true;
+  }
+  RootTally Tally = {0, 0, 0, 0, 0};
+  int CellX = FoundX / FEATURE_GRID_CELL_SIZE;
+  int CellZ = FoundZ / FEATURE_GRID_CELL_SIZE;
+  Scratch->Uncached->ChunkY = INT_MIN;
+  for (int Dx = -ROOT_CELL_REACH; Dx <= ROOT_CELL_REACH; Dx++) {
+    for (int Dz = -ROOT_CELL_REACH;
+         Dz <= ROOT_CELL_REACH && Tally.Trees < ROOT_MAX_TREES; Dz++) {
+      FeaturePlacement Place;
+      if (!FeatureCellPlacement(CellX + Dx, CellZ + Dz, Seed, &Place) ||
+          Place.Structure->RootDepth == 0) {
+        continue;
+      }
+      if (!CheckRootTree(Scratch, &Place, Seed, &Tally)) {
+        return false;
+      }
+    }
+  }
+  if (Tally.Trees == 0 || Tally.Floating > 0) {
+    LogError("WORLDGEN_TEST: FAIL rooted trees near %s (%d, %d): %d trees, %d "
+             "of %d legs floating",
+             GetBiomeDef(BiomeId)->Name, FoundX, FoundZ, Tally.Trees,
+             Tally.Floating, Tally.Legs);
+    return false;
+  }
+  LogInfo("WORLDGEN_TEST: ok %d rooted trees near %s (%d, %d), %d under "
+          "water, %d legs all on the ground",
+          Tally.Trees, GetBiomeDef(BiomeId)->Name, FoundX, FoundZ, Tally.Wet,
+          Tally.Legs);
+  return true;
+}
+
 static bool RunChecks(SelfTestScratch *Scratch) {
   enum { PREPARED_SAMPLES = 512 };
   if (!RunNoiseChecks() || !CheckSplines() ||
@@ -1693,7 +1938,8 @@ static bool RunChecks(SelfTestScratch *Scratch) {
   if (!CheckStructureRegion(Scratch, Seed) ||
       !CheckFloodRegion(Scratch, Seed) || !CheckFillerRegion(Scratch, Seed) ||
       !CheckModifierRegions(Scratch, Seed) ||
-      !CheckCornerPlaneReuse(Scratch, Seed)) {
+      !CheckCornerPlaneReuse(Scratch, Seed) || !CheckWetStamp(Scratch) ||
+      !CheckRootLegs(Scratch, Seed)) {
     return false;
   }
 

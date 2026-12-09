@@ -144,6 +144,10 @@ void InitBiomeRegistry(void) {
     Registry[Idx].FloraCount = 0;
     Registry[Idx].FloraTotalWeight = 0;
     Registry[Idx].FloraDensity = 0.0F;
+    for (int Zone = 0; Zone < FLORA_ZONE_COUNT; Zone++) {
+      Registry[Idx].FloraZoneDensity[Zone] = 0.0F;
+      Registry[Idx].FloraZoneWeight[Zone] = 0;
+    }
     Registry[Idx].StructureCount = 0;
     Registry[Idx].StructureTotalWeight = 0;
     Registry[Idx].StructureDensity = 0.0F;
@@ -840,6 +844,68 @@ static int ParseBlockRef(const cJSON *Json, const char *Key,
 // Optional weighted flora set: "flora": [{ "block": "TallGrass", "weight": N }]
 // plus "floraDensity" in [0, 1]. Unresolved block names and non-positive weights
 // are skipped; an absent set leaves the biome bare.
+static const char *const FLORA_ZONE_NAMES[FLORA_ZONE_COUNT] = {
+    "any", "clearing", "edge", "forest"};
+
+static float ClampUnit(float Value) {
+  if (Value < UNIT_MIN) {
+    return UNIT_MIN;
+  }
+  return (Value > UNIT_MAX) ? UNIT_MAX : Value;
+}
+
+static FloraZone ParseFloraZone(const cJSON *Item, const char *FilePath) {
+  if (cJSON_IsString(Item) == 0) {
+    return FLORA_ZONE_ANY;
+  }
+  for (int Zone = 0; Zone < FLORA_ZONE_COUNT; Zone++) {
+    if (strcmp(Item->valuestring, FLORA_ZONE_NAMES[Zone]) == 0) {
+      return (FloraZone)Zone;
+    }
+  }
+  LogWarn("BIOME: %s flora zone '%s' is unknown, using any", FilePath,
+          Item->valuestring);
+  return FLORA_ZONE_ANY;
+}
+
+// An optional block name of a flora entry: -1 when absent or not loaded.
+static int ParseFloraBlock(const cJSON *Entry, const char *Key,
+                           const char *FilePath) {
+  const cJSON *Item = cJSON_GetObjectItemCaseSensitive(Entry, Key);
+  if (cJSON_IsString(Item) == 0) {
+    return -1;
+  }
+  int BlockId = GetBlockIdByName(Item->valuestring);
+  if (BlockId < 0) {
+    LogWarn("BIOME: %s flora %s '%s' is not a loaded block", FilePath, Key,
+            Item->valuestring);
+  }
+  return BlockId;
+}
+
+// Zone densities default to floraDensity; "floraZones": { "clearing": 0.6,
+// "edge": 0.4, "forest": 0.3 } overrides them. The weight of a zone sums the
+// kinds limited to it and the kinds that grow anywhere.
+static void FinishFloraZones(const cJSON *Json, BiomeType *Biome) {
+  const cJSON *Zones = cJSON_GetObjectItemCaseSensitive(Json, "floraZones");
+  for (int Zone = 0; Zone < FLORA_ZONE_COUNT; Zone++) {
+    Biome->FloraZoneDensity[Zone] = Biome->FloraDensity;
+    const cJSON *Item =
+        cJSON_GetObjectItemCaseSensitive(Zones, FLORA_ZONE_NAMES[Zone]);
+    if (Zone != FLORA_ZONE_ANY && cJSON_IsNumber(Item) != 0) {
+      Biome->FloraZoneDensity[Zone] = ClampUnit((float)Item->valuedouble);
+    }
+    Biome->FloraZoneWeight[Zone] = 0;
+    for (int Idx = 0; Idx < Biome->FloraCount; Idx++) {
+      const BiomeFloraEntry *Entry = &Biome->Flora[Idx];
+      if (Zone == FLORA_ZONE_ANY || Entry->Zone == FLORA_ZONE_ANY ||
+          Entry->Zone == (FloraZone)Zone) {
+        Biome->FloraZoneWeight[Zone] += Entry->Weight;
+      }
+    }
+  }
+}
+
 static void ParseFlora(const cJSON *Json, const char *FilePath,
                        BiomeType *Biome) {
   Biome->FloraCount = 0;
@@ -848,18 +914,12 @@ static void ParseFlora(const cJSON *Json, const char *FilePath,
 
   cJSON *DensityItem = cJSON_GetObjectItemCaseSensitive(Json, "floraDensity");
   if (cJSON_IsNumber(DensityItem) != 0) {
-    float Density = (float)DensityItem->valuedouble;
-    if (Density < UNIT_MIN) {
-      Density = UNIT_MIN;
-    }
-    if (Density > UNIT_MAX) {
-      Density = UNIT_MAX;
-    }
-    Biome->FloraDensity = Density;
+    Biome->FloraDensity = ClampUnit((float)DensityItem->valuedouble);
   }
 
   cJSON *FloraItem = cJSON_GetObjectItemCaseSensitive(Json, "flora");
   if (cJSON_IsArray(FloraItem) == 0) {
+    FinishFloraZones(Json, Biome);
     return;
   }
 
@@ -884,11 +944,17 @@ static void ParseFlora(const cJSON *Json, const char *FilePath,
       continue;
     }
 
-    Biome->Flora[Biome->FloraCount].BlockId = BlockId;
-    Biome->Flora[Biome->FloraCount].Weight = Weight;
+    BiomeFloraEntry *Flora = &Biome->Flora[Biome->FloraCount];
+    Flora->BlockId = BlockId;
+    Flora->TopId = ParseFloraBlock(Entry, "top", FilePath);
+    Flora->FallbackId = ParseFloraBlock(Entry, "fallback", FilePath);
+    Flora->Weight = Weight;
+    Flora->Zone = ParseFloraZone(
+        cJSON_GetObjectItemCaseSensitive(Entry, "where"), FilePath);
     Biome->FloraCount++;
     Biome->FloraTotalWeight += Weight;
   }
+  FinishFloraZones(Json, Biome);
 }
 
 // Optional surface patches: "surfacePatches": [{ "block": "coarse_dirt",

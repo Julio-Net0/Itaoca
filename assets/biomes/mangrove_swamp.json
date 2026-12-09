@@ -26,10 +26,10 @@
       "weight": 2
     }
   ],
-  "structureDensity": 0.8,
+  "structureDensity": 0.9,
   "structures": [
     {
-      "prefab": "swamp_oak",
+      "prefab": "mangrove",
       "weight": 1
     }
   ]

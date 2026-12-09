@@ -20,17 +20,43 @@
   "foliageTint": [80, 128, 88],
   "previewColor": [50, 100, 80],
   "floraDensity": 0.25,
+  "floraZones": {
+    "clearing": 0.35,
+    "edge": 0.3,
+    "forest": 0.25
+  },
   "flora": [
     {
+      "block": "TallGrass",
+      "weight": 2
+    },
+    {
+      "block": "tall_grass_double",
+      "top": "tall_grass_double_top",
+      "fallback": "TallGrass",
+      "where": "clearing",
+      "weight": 2
+    },
+    {
+      "block": "bush",
+      "where": "edge",
+      "weight": 2
+    },
+    {
       "block": "fern",
+      "where": "forest",
       "weight": 6
     },
     {
-      "block": "TallGrass",
-      "weight": 3
+      "block": "large_fern",
+      "top": "large_fern_top",
+      "fallback": "fern",
+      "where": "forest",
+      "weight": 2
     },
     {
       "block": "brown_mushroom",
+      "where": "forest",
       "weight": 1
     }
   ],

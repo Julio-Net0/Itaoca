@@ -17,15 +17,15 @@
   "flora": [
     {
       "block": "TallGrass",
-      "weight": 6
+      "weight": 4
     },
     {
       "block": "Flower",
-      "weight": 3
+      "weight": 2
     },
     {
       "block": "Flower2",
-      "weight": 3
+      "weight": 2
     },
     {
       "block": "oxeye_daisy",
@@ -37,14 +37,38 @@
     },
     {
       "block": "red_tulip",
-      "weight": 2
+      "weight": 1
     },
     {
       "block": "orange_tulip",
-      "weight": 2
+      "weight": 1
     },
     {
       "block": "allium",
+      "weight": 1
+    },
+    {
+      "block": "sunflower",
+      "top": "sunflower_top",
+      "fallback": "Flower",
+      "weight": 2
+    },
+    {
+      "block": "lilac",
+      "top": "lilac_top",
+      "fallback": "allium",
+      "weight": 1
+    },
+    {
+      "block": "rose_bush",
+      "top": "rose_bush_top",
+      "fallback": "Flower2",
+      "weight": 1
+    },
+    {
+      "block": "peony",
+      "top": "peony_top",
+      "fallback": "Flower2",
       "weight": 1
     }
   ],

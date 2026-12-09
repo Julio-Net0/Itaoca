@@ -1,0 +1,12 @@
+{
+  "id": 661,
+  "name": "tall_grass_double_top",
+  "displayName": "Tall Grass",
+  "category": "natural",
+  "texTop": "tall_grass_top",
+  "texBottom": "tall_grass_top",
+  "texSide": "tall_grass_top",
+  "tint": "grass",
+  "isTransparent": true,
+  "render": "cross"
+}

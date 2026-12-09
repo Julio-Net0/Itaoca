@@ -18,41 +18,68 @@
   "grassTint": [104, 156, 98],
   "foliageTint": [74, 118, 80],
   "previewColor": [40, 80, 60],
-  "floraDensity": 0.3,
+  "floraDensity": 0.35,
+  "floraZones": {
+    "clearing": 0.4,
+    "edge": 0.35,
+    "forest": 0.35
+  },
   "flora": [
     {
+      "block": "TallGrass",
+      "weight": 2
+    },
+    {
+      "block": "tall_grass_double",
+      "top": "tall_grass_double_top",
+      "fallback": "TallGrass",
+      "where": "clearing",
+      "weight": 3
+    },
+    {
+      "block": "bush",
+      "where": "edge",
+      "weight": 3
+    },
+    {
       "block": "fern",
+      "where": "forest",
       "weight": 6
     },
     {
+      "block": "large_fern",
+      "top": "large_fern_top",
+      "fallback": "fern",
+      "where": "forest",
+      "weight": 4
+    },
+    {
       "block": "brown_mushroom",
+      "where": "forest",
       "weight": 2
     },
     {
       "block": "red_mushroom",
+      "where": "forest",
       "weight": 1
-    },
-    {
-      "block": "TallGrass",
-      "weight": 2
     }
   ],
   "forestShare": 0.88,
-  "forestDensity": 0.97,
+  "forestDensity": 0.9,
   "clearingDensity": 0.05,
   "structureDensity": 0.75,
   "structures": [
     {
-      "prefab": "spruce_large",
-      "weight": 5
+      "prefab": "huge_spruce",
+      "weight": 4
     },
     {
-      "prefab": "spruce_tall",
+      "prefab": "spruce_large",
       "weight": 3
     },
     {
-      "prefab": "spruce_small",
-      "weight": 1
+      "prefab": "spruce_tall",
+      "weight": 2
     },
     {
       "prefab": "boulder_mossy",

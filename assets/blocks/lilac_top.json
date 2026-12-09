@@ -1,0 +1,11 @@
+{
+  "id": 653,
+  "name": "lilac_top",
+  "displayName": "Lilac",
+  "category": "natural",
+  "texTop": "lilac_top",
+  "texBottom": "lilac_top",
+  "texSide": "lilac_top",
+  "isTransparent": true,
+  "render": "cross"
+}

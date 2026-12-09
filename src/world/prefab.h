@@ -25,7 +25,12 @@ typedef struct {
   unsigned char X;
   unsigned char Y;
   unsigned char Z;
+  // Root legs (prefab "rootBlocks", lowest cell of its column): how far the
+  // leg reaches down to the ground; 0 for every other cell.
+  unsigned char RootDepth;
   BlockID BlockId;
+  // Written instead of BlockId over water (prefab "underwater").
+  BlockID WetBlockId;
 } PrefabCell;
 
 // Leaf envelope of a prefab, measured once at load time so far-away terrain can
@@ -71,6 +76,12 @@ typedef struct {
   // rotation; when AllowMirror is false it is never horizontally mirrored.
   bool AllowRotation;
   bool AllowMirror;
+  // Water blocks above the ground the anchor may stand under (prefab
+  // "maxWaterDepth"); a prefab with one stamps over water too. 0 keeps the
+  // anchor above the water level.
+  int MaxWaterDepth;
+  // Deepest root leg (PrefabCell RootDepth); 0 without "rootBlocks".
+  int RootDepth;
   PrefabCanopy Canopy;
 } Prefab;
 
@@ -114,5 +125,25 @@ void StampPrefab(struct World *World, const Prefab *Prefab, Vec3 Origin);
 void StampPrefabIntoChunk(struct Chunk *ChunkVal, const Prefab *PrefabVal,
                           int WorldOriginX, int WorldOriginY, int WorldOriginZ,
                           int Orientation);
+
+// Offset of cell Index of a prefab from the cell it is stamped at, under
+// Orientation (as StampPrefabIntoChunk places it).
+void PrefabCellOffset(const Prefab *PrefabVal, int Index, int Orientation,
+                      int *OutDx, int *OutDy, int *OutDz);
+
+// Whether a prefab may be anchored on ground whose top is Surface under a
+// column whose water level is WaterLevel.
+bool PrefabAnchorTakesWater(const Prefab *PrefabVal, int Surface,
+                            int WaterLevel);
+
+// The terrain top of block column (X, Z), for root legs.
+typedef int (*PrefabTopFn)(int X, int Z, void *Context);
+
+// Extends the root legs of a prefab stamped as by StampPrefabIntoChunk down to
+// the ground: from below each leg standing above its column's terrain top
+// (TopAt), at most the leg's RootDepth blocks, over air and water.
+void StampPrefabRoots(struct Chunk *ChunkVal, const Prefab *PrefabVal,
+                      int WorldOriginX, int WorldOriginY, int WorldOriginZ,
+                      int Orientation, PrefabTopFn TopAt, void *Context);
 
 #endif
