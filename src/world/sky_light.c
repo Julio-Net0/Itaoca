@@ -181,6 +181,9 @@ static uint32_t *GetTouchMaskTable(void) {
 
 static uint8_t ClassifyOpacity(int Id) {
   const BlockType *Def = GetBlockDef(Id);
+  if (Def != (const BlockType *)0 && Def->Id == Id && Def->IsSubmerged) {
+    return ClassifyOpacity(Def->FluidId);
+  }
   if (Id == BLOCK_ID_AIR || Def == (const BlockType *)0 || Def->Id != Id ||
       Def->RenderType == BLOCK_RENDER_CROSS) {
     return SKY_LIGHT_OPACITY_CLEAR;

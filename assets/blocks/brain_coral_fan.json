@@ -1,0 +1,12 @@
+{
+  "id": 662,
+  "name": "brain_coral_fan",
+  "displayName": "Brain Coral Fan",
+  "category": "natural",
+  "texTop": "brain_coral_fan",
+  "texBottom": "brain_coral_fan",
+  "texSide": "brain_coral_fan",
+  "isTransparent": true,
+  "render": "cross",
+  "submerged": true
+}

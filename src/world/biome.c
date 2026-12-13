@@ -957,12 +957,45 @@ static void ParseFlora(const cJSON *Json, const char *FilePath,
   FinishFloraZones(Json, Biome);
 }
 
+// The "blocks" of a mixed patch: [{ "block": name, "weight": n }]. Returns
+// the kinds kept; unresolved names and non-positive weights are skipped.
+static int ParsePatchMix(const cJSON *Blocks, const char *FilePath,
+                         BiomeSurfacePatch *Patch) {
+  Patch->MixCount = 0;
+  int Total = 0;
+  int Count = cJSON_GetArraySize(Blocks);
+  for (int Idx = 0; Idx < Count && Patch->MixCount < MAX_PATCH_MIX; Idx++) {
+    const cJSON *Entry = cJSON_GetArrayItem(Blocks, Idx);
+    const cJSON *BlockItem = cJSON_GetObjectItemCaseSensitive(Entry, "block");
+    const cJSON *WeightItem = cJSON_GetObjectItemCaseSensitive(Entry, "weight");
+    int BlockId = (cJSON_IsString(BlockItem) != 0)
+                      ? GetBlockIdByName(BlockItem->valuestring)
+                      : -1;
+    int Weight = (cJSON_IsNumber(WeightItem) != 0) ? WeightItem->valueint : 1;
+    if (BlockId < 0 || Weight <= 0) {
+      LogWarn("BIOME: %s mixed patch entry %d is not a loaded block with a "
+              "positive weight, skipping",
+              FilePath, Idx);
+      continue;
+    }
+    Total += Weight;
+    Patch->MixIds[Patch->MixCount] = BlockId;
+    Patch->MixWeights[Patch->MixCount] = Total;
+    Patch->MixCount++;
+  }
+  return Patch->MixCount;
+}
+
 // Optional surface patches: "surfacePatches": [{ "block": "coarse_dirt",
-// "coverage": 0.15 }], at most MAX_BIOME_SURFACE_PATCHES, coverage in (0, 1).
-// Unresolved block names and empty coverages are skipped.
+// "coverage": 0.15 }], at most MAX_BIOME_SURFACE_PATCHES, coverage in (0, 1);
+// "blocks" in place of "block" makes a mixed patch. Unresolved block names
+// and empty coverages are skipped. "underwaterPatches": true lays them on the
+// floor under water too.
 static void ParseSurfacePatches(const cJSON *Json, const char *FilePath,
                                 BiomeType *Biome) {
   Biome->PatchCount = 0;
+  Biome->UnderwaterPatches = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(
+                                 Json, "underwaterPatches")) != 0;
   cJSON *PatchItem = cJSON_GetObjectItemCaseSensitive(Json, "surfacePatches");
   if (cJSON_IsArray(PatchItem) == 0) {
     return;
@@ -972,21 +1005,76 @@ static void ParseSurfacePatches(const cJSON *Json, const char *FilePath,
        Idx++) {
     cJSON *Entry = cJSON_GetArrayItem(PatchItem, Idx);
     cJSON *BlockItem = cJSON_GetObjectItemCaseSensitive(Entry, "block");
+    cJSON *MixItem = cJSON_GetObjectItemCaseSensitive(Entry, "blocks");
     cJSON *CoverageItem = cJSON_GetObjectItemCaseSensitive(Entry, "coverage");
-    if (cJSON_IsString(BlockItem) == 0 || cJSON_IsNumber(CoverageItem) == 0) {
-      continue;
+    BiomeSurfacePatch *Patch = &Biome->Patches[Biome->PatchCount];
+    Patch->MixCount = 0;
+    int BlockId = -1;
+    if (cJSON_IsArray(MixItem) != 0) {
+      BlockId = (ParsePatchMix(MixItem, FilePath, Patch) > 0) ? Patch->MixIds[0]
+                                                               : -1;
+    } else if (cJSON_IsString(BlockItem) != 0) {
+      BlockId = GetBlockIdByName(BlockItem->valuestring);
     }
-    int BlockId = GetBlockIdByName(BlockItem->valuestring);
-    float Coverage = (float)CoverageItem->valuedouble;
+    float Coverage = (cJSON_IsNumber(CoverageItem) != 0)
+                         ? (float)CoverageItem->valuedouble
+                         : 0.0F;
     if (BlockId < 0 || !(Coverage > UNIT_MIN) || !(Coverage < UNIT_MAX)) {
-      LogWarn("BIOME: %s surface patch '%s' is not a loaded block or has no "
+      LogWarn("BIOME: %s surface patch %d has no loaded block or no "
               "coverage in (0, 1), skipping",
-              FilePath, BlockItem->valuestring);
+              FilePath, Idx);
       continue;
     }
-    Biome->Patches[Biome->PatchCount].BlockId = BlockId;
-    Biome->Patches[Biome->PatchCount].Coverage = Coverage;
+    Patch->BlockId = BlockId;
+    Patch->Coverage = Coverage;
     Biome->PatchCount++;
+  }
+}
+
+// Optional underwater flora: "underwaterFlora": [{ "block": name, "weight":
+// n }], "underwaterFloraDensity" in [0, 1] and "underwaterFloraMinDepth"
+// (blocks of water over the floor, default 1). Only submerged blocks are
+// kept: anything else would replace the water it grows in.
+static void ParseUnderwaterFlora(const cJSON *Json, const char *FilePath,
+                                 BiomeType *Biome) {
+  Biome->UnderwaterFloraCount = 0;
+  Biome->UnderwaterFloraTotalWeight = 0;
+  const cJSON *Density =
+      cJSON_GetObjectItemCaseSensitive(Json, "underwaterFloraDensity");
+  Biome->UnderwaterFloraDensity =
+      (cJSON_IsNumber(Density) != 0) ? ClampUnit((float)Density->valuedouble)
+                                     : 0.0F;
+  const cJSON *MinDepth =
+      cJSON_GetObjectItemCaseSensitive(Json, "underwaterFloraMinDepth");
+  Biome->UnderwaterFloraMinDepth =
+      (cJSON_IsNumber(MinDepth) != 0 && MinDepth->valueint > 1) ? MinDepth->valueint
+                                                                : 1;
+  const cJSON *Items = cJSON_GetObjectItemCaseSensitive(Json, "underwaterFlora");
+  int Count = cJSON_GetArraySize(Items);
+  for (int Idx = 0; Idx < Count && Biome->UnderwaterFloraCount < MAX_BIOME_FLORA;
+       Idx++) {
+    const cJSON *Entry = cJSON_GetArrayItem(Items, Idx);
+    const cJSON *BlockItem = cJSON_GetObjectItemCaseSensitive(Entry, "block");
+    const cJSON *WeightItem = cJSON_GetObjectItemCaseSensitive(Entry, "weight");
+    int BlockId = (cJSON_IsString(BlockItem) != 0)
+                      ? GetBlockIdByName(BlockItem->valuestring)
+                      : -1;
+    int Weight = (cJSON_IsNumber(WeightItem) != 0) ? WeightItem->valueint : 1;
+    if (BlockId < 0 || Weight <= 0 ||
+        BlockSubmergedFluid((BlockID)BlockId) == BLOCK_ID_AIR) {
+      LogWarn("BIOME: %s underwater flora entry %d is not a loaded submerged "
+              "block with a positive weight, skipping",
+              FilePath, Idx);
+      continue;
+    }
+    BiomeFloraEntry *Flora = &Biome->UnderwaterFlora[Biome->UnderwaterFloraCount];
+    *Flora = (BiomeFloraEntry){.BlockId = BlockId,
+                               .TopId = -1,
+                               .FallbackId = -1,
+                               .Weight = Weight,
+                               .Zone = FLORA_ZONE_ANY};
+    Biome->UnderwaterFloraCount++;
+    Biome->UnderwaterFloraTotalWeight += Weight;
   }
 }
 
@@ -1266,6 +1354,7 @@ static void ParseBiomeFile(const char *FilePath) {
 
   ParseFlora(Json, FilePath, Biome);
   ParseSurfacePatches(Json, FilePath, Biome);
+  ParseUnderwaterFlora(Json, FilePath, Biome);
   ParseStructures(Json, FilePath, Biome);
   ParseForest(Json, FilePath, Biome);
   ParseParents(Json, FilePath, ParsedId);

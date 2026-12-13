@@ -1,0 +1,12 @@
+{
+  "id": 670,
+  "name": "dead_horn_coral_fan",
+  "displayName": "Dead Horn Coral Fan",
+  "category": "natural",
+  "texTop": "dead_horn_coral_fan",
+  "texBottom": "dead_horn_coral_fan",
+  "texSide": "dead_horn_coral_fan",
+  "isTransparent": true,
+  "render": "cross",
+  "submerged": true
+}

@@ -1,0 +1,12 @@
+{
+  "id": 667,
+  "name": "dead_brain_coral_fan",
+  "displayName": "Dead Brain Coral Fan",
+  "category": "natural",
+  "texTop": "dead_brain_coral_fan",
+  "texBottom": "dead_brain_coral_fan",
+  "texSide": "dead_brain_coral_fan",
+  "isTransparent": true,
+  "render": "cross",
+  "submerged": true
+}

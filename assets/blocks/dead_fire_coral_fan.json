@@ -1,0 +1,12 @@
+{
+  "id": 669,
+  "name": "dead_fire_coral_fan",
+  "displayName": "Dead Fire Coral Fan",
+  "category": "natural",
+  "texTop": "dead_fire_coral_fan",
+  "texBottom": "dead_fire_coral_fan",
+  "texSide": "dead_fire_coral_fan",
+  "isTransparent": true,
+  "render": "cross",
+  "submerged": true
+}

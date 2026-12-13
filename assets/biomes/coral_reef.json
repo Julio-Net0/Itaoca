@@ -9,6 +9,53 @@
   "subsurfaceBlock": "Sand",
   "underwaterBlock": "Sand",
   "subsurfaceDepth": 3,
+  "underwaterPatches": true,
+  "surfacePatches": [
+    {
+      "coverage": 0.55,
+      "blocks": [
+        {"block": "brain_coral_block", "weight": 18},
+        {"block": "bubble_coral_block", "weight": 18},
+        {"block": "fire_coral_block", "weight": 18},
+        {"block": "horn_coral_block", "weight": 18},
+        {"block": "tube_coral_block", "weight": 18},
+        {"block": "dead_brain_coral_block", "weight": 2},
+        {"block": "dead_bubble_coral_block", "weight": 2},
+        {"block": "dead_fire_coral_block", "weight": 2},
+        {"block": "dead_horn_coral_block", "weight": 2},
+        {"block": "dead_tube_coral_block", "weight": 2}
+      ]
+    }
+  ],
+  "underwaterFloraDensity": 0.17,
+  "underwaterFloraMinDepth": 2,
+  "underwaterFlora": [
+    {"block": "brain_coral", "weight": 10},
+    {"block": "bubble_coral", "weight": 10},
+    {"block": "fire_coral", "weight": 10},
+    {"block": "horn_coral", "weight": 10},
+    {"block": "tube_coral", "weight": 10},
+    {"block": "brain_coral_fan", "weight": 8},
+    {"block": "bubble_coral_fan", "weight": 8},
+    {"block": "fire_coral_fan", "weight": 8},
+    {"block": "horn_coral_fan", "weight": 8},
+    {"block": "tube_coral_fan", "weight": 8},
+    {"block": "dead_brain_coral", "weight": 1},
+    {"block": "dead_brain_coral_fan", "weight": 1}
+  ],
+  "structureDensity": 0.3,
+  "structures": [
+    {"prefab": "coral_head_brain", "weight": 2},
+    {"prefab": "coral_head_brain_large", "weight": 1},
+    {"prefab": "coral_head_bubble", "weight": 2},
+    {"prefab": "coral_head_bubble_large", "weight": 1},
+    {"prefab": "coral_head_fire", "weight": 2},
+    {"prefab": "coral_head_fire_large", "weight": 1},
+    {"prefab": "coral_head_horn", "weight": 2},
+    {"prefab": "coral_head_horn_large", "weight": 1},
+    {"prefab": "coral_head_tube", "weight": 2},
+    {"prefab": "coral_head_tube_large", "weight": 1}
+  ],
   "grassTint": [141, 179, 96],
   "foliageTint": [119, 171, 47],
   "waterTint": [67, 213, 238],

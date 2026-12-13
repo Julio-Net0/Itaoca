@@ -318,12 +318,20 @@ void UpdatePlayer(Player *PlayerVal, World *WorldVal, PlayerView View,
   }
 }
 
+// A submerged block leaves its water behind.
 static void RequestBlockBreak(World *WorldVal, Vec3 Pos) {
-  SetBlockInWorld(WorldVal, Pos, 0);
+  BlockID Current = (BlockID)GetBlockIDFromWorld(WorldVal, Pos);
+  SetBlockInWorld(WorldVal, Pos, BlockSubmergedFluid(Current));
 }
 
+// A submerged block goes only where its water is.
 static void RequestBlockPlace(World *WorldVal, Vec3 Pos,
                               BlockID BlockId) {
+  BlockID Fluid = BlockSubmergedFluid(BlockId);
+  if (Fluid != BLOCK_ID_AIR &&
+      (BlockID)GetBlockIDFromWorld(WorldVal, Pos) != Fluid) {
+    return;
+  }
   SetBlockInWorld(WorldVal, Pos, BlockId);
 }
 

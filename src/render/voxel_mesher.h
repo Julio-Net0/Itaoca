@@ -78,6 +78,11 @@ typedef struct VoxelMesher {
   int LodWallQuads[RENDER_LOD_WALL_SIDES];
   // A target filled up and faces were dropped.
   bool Truncated;
+  // The chunk's submerged blocks, which the cube passes see as their water:
+  // packed chunk-local cells and their own ids, for the cross pass.
+  int SubmergedCount;
+  uint16_t SubmergedCells[CHUNK_VOLUME];
+  BlockID SubmergedIds[CHUNK_VOLUME];
 } VoxelMesher;
 
 // Resolves the per-block culling classes. Main thread, after the block
@@ -85,8 +90,10 @@ typedef struct VoxelMesher {
 void VoxelMesherInit(void);
 
 // Meshes one chunk: greedy cube faces, faces of unloaded rock beside it, and
-// cross billboards. Worker-safe: reads only Snap and writes only Mesher.
-void VoxelMeshChunk(VoxelMesher *Mesher, const ChunkSnapshot *Snap);
+// cross billboards. Worker-safe: writes only Mesher and Snap, whose
+// submerged blocks it replaces by their water for the passes after it (face
+// visibility, the LOD patch).
+void VoxelMeshChunk(VoxelMesher *Mesher, ChunkSnapshot *Snap);
 
 enum {
   // Horizontal margin of neighbour biomes around a section, in voxels: what

@@ -1,0 +1,21 @@
+{
+  "name": "coral_head_brain",
+  "size": [3, 2, 3],
+  "palette": ["brain_coral_block"],
+  "origin": [1, 0, 1],
+  "allowRotation": true,
+  "allowMirror": true,
+  "maxWaterDepth": 64,
+  "minWaterDepth": 3,
+  "blocks": [
+    [0, 0, 1, 0],
+    [0, 0, 2, 0],
+    [1, 0, 0, 0],
+    [1, 0, 1, 0],
+    [1, 0, 2, 0],
+    [2, 0, 0, 0],
+    [2, 0, 1, 0],
+    [1, 1, 1, 0],
+    [1, 1, 0, 0]
+  ]
+}

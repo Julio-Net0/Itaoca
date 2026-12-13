@@ -59,6 +59,9 @@ static uint8_t TierOfBlock(BlockID Id) {
 }
 
 static LodClass ClassifyDef(const BlockType *Def) {
+  if (Def->IsSubmerged) {
+    return ClassifyDef(GetBlockDef(Def->FluidId));
+  }
   if (Def->RenderType == BLOCK_RENDER_CROSS) {
     return LOD_CLASS_AIR;
   }
@@ -91,6 +94,10 @@ LodClass LodClassifyBlock(BlockID Id) {
 }
 
 LodVoxel LodCanonicalVoxel(BlockID Id, unsigned Biome) {
+  BlockID Fluid = BlockSubmergedFluid(Id);
+  if (Fluid != BLOCK_ID_AIR) {
+    Id = Fluid;
+  }
   if (LodClassifyBlock(Id) == LOD_CLASS_AIR) {
     return LOD_VOXEL_AIR;
   }

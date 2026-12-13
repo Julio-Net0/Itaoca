@@ -99,6 +99,10 @@ typedef struct {
   NoiseField FoliageField;
   // Maps the foliage noise to a uniform value, so a threshold is an area share.
   NoiseCdfTable FoliageCdf;
+  // Mixed patches: field 0 decides the share, field 1 the block.
+  NoiseFieldDesc MixDesc;
+  NoiseField MixFields[2];
+  NoiseCdfTable MixCdf;
   bool Underground[BIOME_REGISTRY_SIZE];
   // Per biome and patch slot: slot 0 above, slot 1 below the threshold of
   // patch noise A, slot 2 above that of patch noise B.
@@ -111,6 +115,8 @@ static const float DITHER_SPAN = 2.0F;
 static const uint64_t PATCH_SALTS[2] = {0x5C2FACE000000001ULL,
                                         0x5C2FACE000000002ULL};
 #define FOLIAGE_SALT 0x5C2FACE000000003ULL
+static const uint64_t MIX_SALTS[2] = {0x5C2FACE000000004ULL,
+                                      0x5C2FACE000000005ULL};
 #define DITHER_SALT 0x5C2FACED17E20001ULL
 #define DITHER_MASK 0xFFFFULL
 #define DITHER_SCALE 65536.0F
@@ -129,6 +135,15 @@ static void DefinePatchFields(SurfaceState *State) {
   }
 }
 
+static void DefineMixFields(SurfaceState *State) {
+  for (int Idx = 0; Idx < 2; Idx++) {
+    if (!NoiseFieldDefine(&State->MixFields[Idx], &State->MixDesc,
+                          MIX_SALTS[Idx])) {
+      LogError("SURFACE: noise field table is full; mix noise samples as 0");
+    }
+  }
+}
+
 static void DefineFoliageField(SurfaceState *State) {
   if (!NoiseFieldDefine(&State->FoliageField, &State->FoliageDesc,
                         FOLIAGE_SALT)) {
@@ -140,6 +155,7 @@ void InitSurfaceRules(void) {
   const int PATCH_WAVELENGTH = 32;
   const int FOLIAGE_WAVELENGTH = 384;
   const int FOLIAGE_OCTAVES = 3;
+  const int MIX_WAVELENGTH = 10;
   SurfaceState *State = GetSurfaceState();
   State->Loaded = false;
   State->SnowBlockId = -1;
@@ -154,6 +170,11 @@ void InitSurfaceRules(void) {
   State->PatchFields[0] = NOISE_FIELD_INVALID;
   State->PatchFields[1] = NOISE_FIELD_INVALID;
   DefinePatchFields(State);
+  Desc.Wavelength = MIX_WAVELENGTH;
+  State->MixDesc = Desc;
+  State->MixFields[0] = NOISE_FIELD_INVALID;
+  State->MixFields[1] = NOISE_FIELD_INVALID;
+  DefineMixFields(State);
   Desc.Octaves = FOLIAGE_OCTAVES;
   Desc.Wavelength = FOLIAGE_WAVELENGTH;
   State->FoliageDesc = Desc;
@@ -278,6 +299,11 @@ void LoadSurfaceRules(const char *FilePath) {
     ReadNoiseFieldDesc(Noise, &State->PatchDesc, FilePath);
     DefinePatchFields(State);
   }
+  const cJSON *Mix = cJSON_GetObjectItemCaseSensitive(Json, "mixNoise");
+  if (cJSON_IsObject(Mix) != 0) {
+    ReadNoiseFieldDesc(Mix, &State->MixDesc, FilePath);
+    DefineMixFields(State);
+  }
   const cJSON *Foliage = cJSON_GetObjectItemCaseSensitive(
       cJSON_GetObjectItemCaseSensitive(Json, "foliage"), "noise");
   if (cJSON_IsObject(Foliage) != 0) {
@@ -292,7 +318,8 @@ void LoadSurfaceRules(const char *FilePath) {
   NoiseCdfSampling Sampling = ShareSampling();
   if (State->SnowBlockId < 0 || State->ShoreSlopeBlockId < 0 ||
       State->SandBlockId < 0 || !BuildPatchThresholds(State) ||
-      !NoiseCdfBuild(&State->FoliageCdf, &State->FoliageDesc, &Sampling)) {
+      !NoiseCdfBuild(&State->FoliageCdf, &State->FoliageDesc, &Sampling) ||
+      !NoiseCdfBuild(&State->MixCdf, &State->MixDesc, &Sampling)) {
     LogError("SURFACE: %s rejected; the palette stays per biome", FilePath);
     return;
   }
@@ -359,7 +386,10 @@ SurfaceColumn SurfaceColumnFromCorners(const SurfaceCorner Corners[4], float Fx,
       .SnowJitter = DitherUnit(Hash, 1U),
       .ShoreJitter = DitherUnit(Hash, 2U),
       .PatchJitter = DitherUnit(Hash, 3U),
-      .Bed = Bed};
+      .Bed = Bed,
+      .X = X,
+      .Z = Z,
+      .Seed = Seed};
 }
 
 static int FloorToStep(int Value) {
@@ -461,12 +491,46 @@ static bool SnowAt(const SurfaceParams *P, const BiomeType *Biome,
   return Margin + (Mountain * Relief) - (Fade * Warmth) > 0.0F;
 }
 
+static float MixUnit(const SurfaceState *State, int Field,
+                     const SurfaceColumn *Column) {
+  double Value = NoiseSampleGrad2D(State->MixFields[Field], Column->Seed,
+                                   Column->X, Column->Z, 0.0, 0.0)
+                     .Value;
+  return (float)NoiseCdfToUniform(&State->MixCdf, Value);
+}
+
+// A mixed patch's block at the column, or -1 outside its share.
+static int MixedPatchBlock(const SurfaceState *State,
+                           const BiomeSurfacePatch *Patch,
+                           const SurfaceColumn *Column) {
+  if (MixUnit(State, 0, Column) <= 1.0F - Patch->Coverage) {
+    return -1;
+  }
+  int Total = Patch->MixWeights[Patch->MixCount - 1];
+  int Pick = (int)(MixUnit(State, 1, Column) * (float)Total);
+  for (int Idx = 0; Idx < Patch->MixCount - 1; Idx++) {
+    if (Pick < Patch->MixWeights[Idx]) {
+      return Patch->MixIds[Idx];
+    }
+  }
+  return Patch->MixIds[Patch->MixCount - 1];
+}
+
+// The patch block at the column, or Plain outside every patch.
 static int PatchBlock(const SurfaceState *State, const BiomeType *Biome,
-                      const SurfaceColumn *Column) {
+                      const SurfaceColumn *Column, int Plain) {
   float Dither =
       State->Params.PatchDither * ((DITHER_SPAN * Column->PatchJitter) - 1.0F);
   const float *Threshold = State->PatchThreshold[Biome->Id];
   for (int Slot = 0; Slot < Biome->PatchCount; Slot++) {
+    const BiomeSurfacePatch *Patch = &Biome->Patches[Slot];
+    if (Patch->MixCount > 0) {
+      int Mixed = MixedPatchBlock(State, Patch, Column);
+      if (Mixed >= 0) {
+        return Mixed;
+      }
+      continue;
+    }
     bool Inside = false;
     switch (Slot) {
     case 0:
@@ -480,10 +544,10 @@ static int PatchBlock(const SurfaceState *State, const BiomeType *Biome,
       break;
     }
     if (Inside) {
-      return Biome->Patches[Slot].BlockId;
+      return Patch->BlockId;
     }
   }
-  return Biome->SurfaceBlockId;
+  return Plain;
 }
 
 // The shore block of a dry surface block Height blocks above its water, or
@@ -534,7 +598,11 @@ int SurfaceRuleBlock(const BiomeType *Biome, const SurfaceColumn *Column,
     return Couloir ? State->SnowBlockId : SURFACE_RULE_ROCK;
   }
   if (!Dry) {
-    return SURFACE_RULE_DEFAULT;
+    // Only a floor with water over it on a plain bed takes underwater patches.
+    bool Floor = Depth == 0 && SurfaceY < WaterLevel &&
+                 Column->Bed == RIVER_BED_NONE && Biome->UnderwaterPatches;
+    return Floor ? PatchBlock(State, Biome, Column, SURFACE_RULE_DEFAULT)
+                 : SURFACE_RULE_DEFAULT;
   }
   int Soil = SoilDepth(P, Biome, Column, Slope);
   if (Depth > 0) {
@@ -551,13 +619,21 @@ int SurfaceRuleBlock(const BiomeType *Biome, const SurfaceColumn *Column,
   if (Soil == 0) {
     return SURFACE_RULE_ROCK;
   }
-  return PatchBlock(State, Biome, Column);
+  return Biome->UnderwaterPatches
+             ? Biome->SurfaceBlockId
+             : PatchBlock(State, Biome, Column, Biome->SurfaceBlockId);
 }
 
 bool SurfaceIsPatchBlock(const BiomeType *Biome, int BlockId) {
   for (int Slot = 0; Slot < Biome->PatchCount; Slot++) {
-    if (Biome->Patches[Slot].BlockId == BlockId) {
+    const BiomeSurfacePatch *Patch = &Biome->Patches[Slot];
+    if (Patch->BlockId == BlockId) {
       return true;
+    }
+    for (int Idx = 0; Idx < Patch->MixCount; Idx++) {
+      if (Patch->MixIds[Idx] == BlockId) {
+        return true;
+      }
     }
   }
   return false;

@@ -32,7 +32,7 @@ typedef struct {
   int Footprint;
   int Below;
   int Above;
-  // Deepest water any prefab anchors under (Prefab MaxWaterDepth).
+  // Deepest water any canopy prefab anchors under (Prefab MaxWaterDepth).
   int WaterDepth;
 } PrefabReach;
 

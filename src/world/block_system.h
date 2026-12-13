@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include "core/color.h"
 #include "core/tint.h"
+#include "world/block_id.h"
 #include <stdbool.h>
 
 #define BLOCK_REGISTRY_SIZE 4096
@@ -76,6 +77,11 @@ typedef struct {
   // a face taller than one block shows the cap only along its top block and
   // TexBottom below it, instead of repeating the cap.
   bool SideCap;
+  // From the optional "submerged": the cell also holds water (FluidId), which
+  // culls faces and carries sky light as water does and stays when the block
+  // is broken.
+  bool IsSubmerged;
+  int FluidId;
 
   // The names go last: the mesher reads every field above for each face, and
   // keeping them ahead of the 96 name bytes keeps them in one cache line.
@@ -94,6 +100,9 @@ bool ParseBlockFile(const char *FilePath);
 BlockType *GetBlockDef(int Id);
 int GetBlockIdByName(const char *Name);
 int GetLoadedBlocksCount(void);
+// The fluid a cell holding Id also holds: FluidId of a submerged block, air
+// otherwise.
+BlockID BlockSubmergedFluid(BlockID Id);
 // FNV-1a over every registered block's id and name: equal for registries that
 // map the same names to the same ids, so data stored by block id (the LOD disk
 // cache) can tell when it no longer means the same blocks.

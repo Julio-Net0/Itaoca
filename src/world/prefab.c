@@ -246,17 +246,24 @@ static int ReadPrefabBlock(const cJSON *Item, const char *FilePath) {
   return BlockId;
 }
 
-// Optional water keys: "maxWaterDepth", "underwater": { "block": "wet
-// block" } and "rootBlocks": [names] with "rootDepth": the lowest cell of a
-// column holding a root block becomes a leg.
+// Optional water keys: "maxWaterDepth", "minWaterDepth", "underwater": {
+// "block": "wet block" } and "rootBlocks": [names] with "rootDepth": the
+// lowest cell of a column holding a root block becomes a leg.
 static void ParseWaterKeys(const cJSON *Json, const char *FilePath,
                            Prefab *Slot) {
   const int MAX_DEPTH = 15;
+  const int MAX_WATER_DEPTH = 64;
   const cJSON *DepthItem =
       cJSON_GetObjectItemCaseSensitive(Json, "maxWaterDepth");
   Slot->MaxWaterDepth =
       (cJSON_IsNumber(DepthItem) != 0)
-          ? PrefabClamp(DepthItem->valueint, 0, MAX_DEPTH)
+          ? PrefabClamp(DepthItem->valueint, 0, MAX_WATER_DEPTH)
+          : 0;
+  const cJSON *MinDepthItem =
+      cJSON_GetObjectItemCaseSensitive(Json, "minWaterDepth");
+  Slot->MinWaterDepth =
+      (cJSON_IsNumber(MinDepthItem) != 0 && Slot->MaxWaterDepth > 0)
+          ? PrefabClamp(MinDepthItem->valueint, 0, Slot->MaxWaterDepth)
           : 0;
   const cJSON *Wet = cJSON_GetObjectItemCaseSensitive(Json, "underwater");
   const cJSON *Pair = NULL;
@@ -693,7 +700,9 @@ void PrefabCellOffset(const Prefab *PrefabVal, int Index, int Orientation,
 bool PrefabAnchorTakesWater(const Prefab *PrefabVal, int Surface,
                             int WaterLevel) {
   if (PrefabVal->MaxWaterDepth > 0) {
-    return WaterLevel - Surface <= PrefabVal->MaxWaterDepth;
+    return WaterLevel - Surface <= PrefabVal->MaxWaterDepth &&
+           (PrefabVal->MinWaterDepth == 0 ||
+            WaterLevel - Surface >= PrefabVal->MinWaterDepth);
   }
   return Surface > WaterLevel;
 }

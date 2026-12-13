@@ -7,5 +7,6 @@
   "texBottom": "bubble_coral",
   "texSide": "bubble_coral",
   "isTransparent": true,
-  "render": "cross"
+  "render": "cross",
+  "submerged": true
 }

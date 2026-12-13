@@ -134,6 +134,7 @@ add_executable(${PROJECT_NAME}
   src/automation/script.c
   src/automation/worldgen_preview.c
   src/automation/worldgen_surface.c
+  src/automation/worldgen_reef.c
   src/automation/skylight_map.c
   ${MINEGAME_SIM_SOURCES}
   src/input/input.c

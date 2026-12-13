@@ -47,6 +47,14 @@
     "gain": 0.5
   },
   "patchDither": 0.03,
+  "mixNoise": {
+    "kind": "opensimplex2",
+    "fractal": "fbm",
+    "octaves": 2,
+    "wavelength": 14,
+    "lacunarity": 2.0,
+    "gain": 0.5
+  },
   "foliage": {
     "noise": {
       "kind": "gradient",

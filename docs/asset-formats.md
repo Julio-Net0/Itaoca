@@ -86,7 +86,11 @@ One file per biome. Unknown fields are ignored; a malformed file is reported and
 | `treeMaxSlope` | no | Steepest lattice slope (horizontal over vertical) a tree stands on; trees thin out towards it. Default `1.2`. |
 | `floraZones` | no | Flora densities per ground cover zone, `{ "clearing": <d>, "edge": <d>, "forest": <d> }`, each in `[0, 1]`, for a biome with `forestShare`: the zones follow the foliage field (see `foliage` in `assets/worldgen/surface.json`), and a zone left out keeps `floraDensity`. |
 | `snowMountain` | no | Floor in `[0, 1]` of the snow rule's mountain context `M` on this biome's ground (see `assets/worldgen/surface.json`). `1` gives the biome the mountain snow line, gullies and hollows wherever it lies, so a cold highland biome keeps its snow off the massifs; the soil rule is not affected. Default `0`. |
-| `surfacePatches` | no | Up to 3 `{ "block": <name>, "coverage": <share> }` entries: patches of `block` replace `surfaceBlock` on an area share `coverage` in `(0, 1)` of the biome's dry surface (see `assets/worldgen/surface.json`). |
+| `surfacePatches` | no | Up to 3 `{ "block": <name>, "coverage": <share> }` entries: patches of `block` replace `surfaceBlock` on an area share `coverage` in `(0, 1)` of the biome's dry surface (see `assets/worldgen/surface.json`). An entry with `"blocks": [{ "block": <name>, "weight": <int> }, ...]` (up to 12) instead of `block` is a mixed patch: its share and its blocks, drawn by weight, come from the finer `mixNoise`, in kinds a few blocks across. |
+| `underwaterPatches` | no | `true` lays the patches on the top block of the floor under water (outside river and lake beds) instead of the dry surface, which keeps the biome's own rules. Default `false`. |
+| `underwaterFlora` | no | Up to 12 `{ "block": <name>, "weight": <int> }` entries of `submerged` blocks (see below; other blocks are warned and skipped), grown under water. |
+| `underwaterFloraDensity` | no | Share in `[0, 1]` of the eligible floor columns that grow underwater flora. Default `0`. |
+| `underwaterFloraMinDepth` | no | Least water, in blocks over the floor, under which underwater flora grows. Default `1`. |
 
 #### Flora
 
@@ -99,6 +103,8 @@ An entry takes three optional keys:
 | `where` | The zone the entry grows in: `"clearing"`, `"edge"`, `"forest"` or `"any"` (default). A biome without `forestShare` has one zone, `"any"`. |
 | `top` | The upper block of a two-block plant, placed above `block`. |
 | `fallback` | The one-block plant placed instead when the top does not fit (the cell above is not air or lies past the chunk). Without it the plant is skipped there. |
+
+Underwater flora (`underwaterFlora`) grows in the water cell above the floor: the highest block under a column's water whose block is the biome's `surfaceBlock`, `underwaterBlock` or a patch block, with at least `underwaterFloraMinDepth` blocks of water over it and the plant cell inside the same chunk. The plant replaces that water cell, so it never opens air.
 
 A column is eligible only when its surface is **above sea level** and its surface block is the biome's own `surfaceBlock` or one of its `surfacePatches` blocks — flora never grows on exposed stone, snow, sand margins, or underwater. Placement is a pure function of `(worldX, worldZ, seed)`: like trees it is **procedural and not saved**, so a never-edited region regrows identical flora, while flora the player removes in a saved chunk stays removed. Flora blocks are normally `render: "cross"` (see below).
 
@@ -125,7 +131,8 @@ A present but non-boolean value is warned about and falls back to `true`.
 
 | Field | Required | Meaning |
 | --- | --- | --- |
-| `maxWaterDepth` | no | Deepest water (blocks of water over the bed) the anchor may stand under, up to 15; the prefab then stamps over water too. Default `0`: the anchor must stand above sea level. |
+| `maxWaterDepth` | no | Deepest water (blocks of water over the bed) the anchor may stand under, up to 64; the prefab then stamps over water too. Default `0`: the anchor must stand above sea level. |
+| `minWaterDepth` | no | Least water over the bed the anchor needs, up to `maxWaterDepth`; only with `maxWaterDepth`. Default `0`. |
 | `underwater` | no | Map `{ <block>: <block> }`: a cell of the first block that lands in water is stamped as the second (an opaque block, so the cell needs no waterlogged state). |
 | `rootBlocks` | no | Block names whose lowest cell in each column is a root leg. |
 | `rootDepth` | no | How far, up to 15 blocks, a root leg extends down through air or water to the ground under it. The ground is the pure terrain top, so a leg ends at the same block whichever chunk stamps it. Default `0`. |
@@ -332,6 +339,7 @@ Surface rules for the palette blocks of every biome outside the `underground` fa
 | `shore` | Sea shores: within `coast` blocks of the coast and `low`..`high` (dithered) blocks above the sea, the biome's underwater block, or `shoreSlopeBlock` from slope `slope`. River and lake banks: up to `bankLow`..`bankHigh` above their water, gentler than `slope`, the river bed or `bankBlock`. |
 | `patchNoise` | Noise field of the patches, any kind (two decorrelated samples, A and B; `opensimplex2` costs half of `gradient` per lattice corner). A biome's first patch takes the high tail of A, the second the low tail of A, the third the high tail of B; each threshold comes from the field's measured distribution, so `coverage` is the area share. |
 | `patchDither` | Per-column dither of the patch edges, in noise units. |
+| `mixNoise` | Noise field of the mixed patches, any kind (two decorrelated samples sampled at every column, not on the lattice), remapped through its measured value distribution to uniform values: a column lies in a mixed patch where the first exceeds `1 - coverage`, and the second picks its block by cumulative weight. |
 | `foliage` | Forest patches. `noise` is the foliage field, remapped through its measured value distribution to a uniform `F` in `[0, 1]`, so a biome's `forestShare` is an area share. A candidate column is forest where `F - mountain * m` (`m` the mountainness) lies above `1 - forestShare`, blended over `ramp`: its tree density runs from the biome's `clearingDensity` to its `forestDensity` across that edge. Trees thin out from `slopeFade` times the biome's `treeMaxSlope` to none at that slope, on the steeper of the lattice and the block slope. `edge` is the half width, in units of `F`, of the edge zone between the clearing and forest zones of the biomes' `floraZones`. |
 | `treeline` | The treeline's own mountain context, `smoothstep(start, full, m)`: there no tree stands on snow, and below the mountain snow line the trees thin out over `margin` of temperature. Off the mountains a snowy forest keeps its trees. |
 
@@ -458,6 +466,10 @@ A block may declare `"render": "cross"` to be meshed as two intersecting diagona
 A cross block's sprite comes from its `texTop` tile; `texBottom`/`texSide` are ignored by the cross geometry but should still be set. Its texture is an **alpha cutout** — the fragment shader discards texels below ~10% alpha, so the background must be transparent, and the block should declare `"isTransparent": true`.
 
 A `render: "cross"` block is forced **non-solid** and **non-occluding**: it never culls the faces of neighboring blocks, is skipped by greedy meshing, and casts no ambient occlusion, so grass never punches a hole in the ground under or beside it. It is drawn in the opaque pass (with depth writes) rather than the translucent one, which is what keeps distant flora from drawing over nearer geometry. A cross block may still declare a `"tint"` and takes the biome colour like any other tinted block.
+
+### Submerged blocks
+
+`"submerged": true` makes the block's cell also hold water (the `Water` block; without one loaded the key is dropped with an error). The mesher, the sky light and the far LOD treat the cell as that water, so water faces against it cull as against water and the plant's cross is drawn inside it; breaking the block leaves the water, and the block can only be placed into water. Corals and coral fans use it.
 
 ## Debugging
 

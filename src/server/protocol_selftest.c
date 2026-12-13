@@ -1041,6 +1041,52 @@ static bool OnlyDeltaIs(const ClientInbox *Inbox, Vec3 BlockPos,
          Delta->BlockZ == (int)floorf(BlockPos.z) && Delta->BlockId == BlockId;
 }
 
+static void StepIdle(ServerState *Server, NetLoopback *Channel,
+                     ClientInbox *Inbox, uint64_t *NextTick, PlayerInput Input) {
+  (void)SendInput(Channel, (*NextTick)++, Input, LOOK_DOWN);
+  ServerStepTick(Server);
+  ResetInbox(Inbox);
+  DrainServerPackets(Channel, Inbox);
+}
+
+// Breaking a submerged plant leaves its water, and the plant goes only into
+// water: placed against the water's top it would stand in air, so nothing
+// changes.
+static bool TestServerSubmerged(ServerState *Server, NetLoopback *Channel,
+                                ClientInbox *Inbox, uint64_t *NextTick) {
+  int Coral = GetBlockIdByName("brain_coral");
+  BlockID Water = (Coral > 0) ? BlockSubmergedFluid((BlockID)Coral) : BLOCK_ID_AIR;
+  if (!Expect(Water != BLOCK_ID_AIR, "server_submerged_block_loaded")) {
+    return false;
+  }
+  StepIdle(Server, Channel, Inbox, NextTick, IdleInput());
+  Vec3 BlockPos = Server->PlayerVal.TargetBlock.BlockPos;
+  if (!Expect(Server->PlayerVal.TargetBlock.Hit, "server_submerged_target")) {
+    return false;
+  }
+  SetBlockInWorld(Server->WorldVal, BlockPos, (BlockID)Coral);
+  StepIdle(Server, Channel, Inbox, NextTick, IdleInput());
+
+  PlayerInput Break = IdleInput();
+  Break.Break = true;
+  StepIdle(Server, Channel, Inbox, NextTick, Break);
+  if (!Expect(OnlyDeltaIs(Inbox, BlockPos, Water) &&
+                  GetBlockIDFromWorld(Server->WorldVal, BlockPos) == (int)Water,
+              "server_break_submerged_leaves_water")) {
+    return false;
+  }
+
+  Vec3 Above = Vec3Add(BlockPos, Server->PlayerVal.TargetBlock.Normal);
+  int AboveBefore = GetBlockIDFromWorld(Server->WorldVal, Above);
+  Server->PlayerVal.Hotbar[Server->PlayerVal.SelectedHotbarSlot] = (BlockID)Coral;
+  PlayerInput Place = IdleInput();
+  Place.Place = true;
+  StepIdle(Server, Channel, Inbox, NextTick, Place);
+  return Expect(AboveBefore != (int)Water && Inbox->DeltaCount == 0 &&
+                    GetBlockIDFromWorld(Server->WorldVal, Above) == AboveBefore,
+                "server_submerged_place_outside_water_refused");
+}
+
 // Aims straight down from a hovering (noclip) player so the break and the
 // following place resolve to the same block, whatever the terrain under spawn.
 static bool TestServerBreakAndPlace(ServerState *Server, NetLoopback *Channel,
@@ -1193,7 +1239,8 @@ bool RunProtocolServerSelfTest(ServerState *Server) {
             TestServerDeltaOverflow(
                 Server, Channel, &Inbox,
                 Server->PlayerVal.Hotbar[Server->PlayerVal.SelectedHotbarSlot]) &&
-            TestServerHotbarRequest(Server, Channel, &NextTick);
+            TestServerHotbarRequest(Server, Channel, &NextTick) &&
+            TestServerSubmerged(Server, Channel, &Inbox, &NextTick);
 
   ServerBindLoopback(Server, (NetLoopback *)0);
   NetLoopbackDestroy(Channel);

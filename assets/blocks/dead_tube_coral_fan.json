@@ -1,0 +1,12 @@
+{
+  "id": 671,
+  "name": "dead_tube_coral_fan",
+  "displayName": "Dead Tube Coral Fan",
+  "category": "natural",
+  "texTop": "dead_tube_coral_fan",
+  "texBottom": "dead_tube_coral_fan",
+  "texSide": "dead_tube_coral_fan",
+  "isTransparent": true,
+  "render": "cross",
+  "submerged": true
+}

@@ -22,7 +22,7 @@ EXPECTED_HEIGHT = 720
 EXPECTED_SEED = "16412814131703521744"
 # Number of "PROTOCOL_TEST: ok" lines MineGameServer --test-protocol logs; a
 # mismatch means a check was silently skipped or added without updating this.
-EXPECTED_PROTOCOL_CHECKS = 38
+EXPECTED_PROTOCOL_CHECKS = 42
 # Buffers per dense pool slab; keep in sync with src/world/dense_pool.h.
 DENSE_SLAB_CAPACITY = 512
 
@@ -643,7 +643,9 @@ EXPECTED_RENDERED: dict[int, dict[int, dict[str, int]]] = {
     # Version 19 (signature trees, ground cover zones, two-block plants): no
     # signature tree biome reaches the regression poses and the flora leaves
     # the rendered chunks as they were, so every count equals version 18.
-    19: {
+    # Version 20 (coral reefs): no Coral Reef reaches the regression poses, so
+    # every count equals version 19.
+    20: {
         8: {
             "spawn": 212,
             "far": 137,
@@ -1140,7 +1142,48 @@ FOREST_BIOMES = (
 # whole biome) with at least floraZoneMinEligible eligible columns, flora on
 # its JSON target share within floraZoneTolerance, and no flora on rock or on
 # the snow rule's snow.
+# Version 20 (coral reefs: a mixed coral and sand floor on Coral Reef, coral
+# heads, submerged coral plants and fans): every version 19 gate holds. The
+# worldgen_reef statement (6 Coral Reef sites located from the window) adds the
+# reef gates: at least reefMinColumns reef floor columns, no coral block on more
+# than reefCoralMaxShare of them, sand on reefSandShare, a p50 run of coral
+# floor along x inside reefRunP50 blocks, plants on reefPlantShare of the
+# columns, none under less than 2 blocks of water, and no air beside a plant.
 WORLDGEN_THRESHOLDS: dict[int, dict[str, Any]] = {
+    20: {
+        "biomeMinDistinct": 40,
+        "biomeMaxLandShare": 0.25,
+        "biomeMinFamilyMatch": 0.9,
+        "modifierBiomes": ("Badlands", "Stony Peaks", "Desert"),
+        "modifierMinAgreement": 0.95,
+        "riverRidgeShareReported": 0.19,
+        "snowLandShareMax": 0.18,
+        "forestLandShareMin": 0.2,
+        "surfaceSteepRockMin": 0.8,
+        "surfaceSteepSoilMax": 0.15,
+        "surfaceFlatRockMax": 0.03,
+        "surfacePavementMax": 0.006,
+        "surfaceSnowMin": 0.05,
+        "surfaceSnowMax": 0.25,
+        "surfaceLowlandSnowMax": 0.005,
+        "surfacePeakSnowMin": 0.65,
+        "surfaceLiftedSnowMin": 0.85,
+        "surfacePatchBiomes": ("Taiga", "Savanna"),
+        "forestDenseCover": (0.55, 0.8),
+        "forestOpenCover": (0.25, 0.5),
+        "forestClearingMin": 0.1,
+        "forestWoodlotCover": (0.05, 0.15),
+        "forestMeadowCoverMax": 0.03,
+        "forestCliffCoverMax": 0.05,
+        "forestMountainSnowMax": 0.01,
+        "floraZoneTolerance": 0.25,
+        "floraZoneMinEligible": 2000,
+        "reefMinColumns": 5000,
+        "reefCoralMaxShare": 0.35,
+        "reefSandShare": (0.3, 0.55),
+        "reefRunP50": (6, 16),
+        "reefPlantShare": (0.1, 0.25),
+    },
     19: {
         "biomeMinDistinct": 40,
         "biomeMaxLandShare": 0.25,
@@ -1453,6 +1496,38 @@ def verify_surface(out_dir: Path, limits: dict[str, Any]) -> None:
         verify_forest(report, biomes, limits)
     if "floraZoneTolerance" in limits:
         verify_flora(biomes, limits)
+    if "reefMinColumns" in limits:
+        verify_reef(out_dir, limits)
+
+
+def verify_reef(out_dir: Path, limits: dict[str, Any]) -> None:
+    report = load_json(out_dir / "reef_reef.json")
+    columns = report["columns"]
+    require(
+        columns >= limits["reefMinColumns"],
+        f"worldgen: {columns} reef floor columns, expected at least {limits['reefMinColumns']}",
+    )
+    floor = report["floor"]
+    coral = {name: count for name, count in floor.items() if name.endswith("coral_block")}
+    require(len(coral) > 0, "worldgen: no coral block on the reef floor")
+    widest = max(coral, key=coral.get)
+    require(
+        coral[widest] / columns <= limits["reefCoralMaxShare"],
+        f"worldgen: {widest} covers {coral[widest] / columns:.3f} of the reef floor, "
+        f"above {limits['reefCoralMaxShare']}",
+    )
+    low, high = limits["reefSandShare"]
+    sand = floor.get("Sand", 0) / columns
+    require(low <= sand <= high, f"worldgen: sand on {sand:.3f} of the reef floor, outside [{low}, {high}]")
+    low, high = limits["reefRunP50"]
+    run = report["coralRun"]["p50"]
+    require(low <= run <= high, f"worldgen: coral floor runs p50 {run} blocks, outside [{low}, {high}]")
+    plants = report["plants"]
+    low, high = limits["reefPlantShare"]
+    share = plants["columns"] / columns
+    require(low <= share <= high, f"worldgen: plants on {share:.3f} of the reef floor, outside [{low}, {high}]")
+    require(plants["shallow"] == 0, f"worldgen: {plants['shallow']} reef plant(s) under less than 2 blocks of water")
+    require(report["airPockets"] == 0, f"worldgen: {report['airPockets']} air cell(s) beside a submerged block")
 
 
 FLORA_ZONES = ("any", "clearing", "edge", "forest")
@@ -1649,7 +1724,9 @@ EXPECTED_TRANSLUCENT_VERTICES_MAX: dict[int, dict[int, int]] = {
     # Version 17 (surface rules) leaves the open-ocean shelf as version 16.
     # Version 18 (forests) measures the same 2900 / 7376 / 38920.
     # Version 19 (signature trees, ground cover) measures the same counts.
-    19: {
+    # Version 20 (coral reefs): submerged cells mesh as water, so the shelf
+    # measures the same counts.
+    20: {
         # Calibrated over the continental shelf of translucent.mgs (water about
         # 50 deep, coast about 1k blocks away). R=8 and R=16 keep the small
         # slack the version 6 ceilings had for quads at the cylinder's outer

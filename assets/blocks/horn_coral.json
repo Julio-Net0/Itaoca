@@ -7,5 +7,6 @@
   "texBottom": "horn_coral",
   "texSide": "horn_coral",
   "isTransparent": true,
-  "render": "cross"
+  "render": "cross",
+  "submerged": true
 }

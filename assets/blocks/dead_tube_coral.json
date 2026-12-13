@@ -7,5 +7,6 @@
   "texBottom": "dead_tube_coral",
   "texSide": "dead_tube_coral",
   "isTransparent": true,
-  "render": "cross"
+  "render": "cross",
+  "submerged": true
 }

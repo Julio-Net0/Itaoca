@@ -48,6 +48,8 @@ enum {
   MAX_BIOME_PARENTS = 4,
   // Upper bound on the surface patch kinds of a biome (world/surface_rules.h).
   MAX_BIOME_SURFACE_PATCHES = 3,
+  // Upper bound on the blocks of a mixed surface patch.
+  MAX_PATCH_MIX = 12,
   // Biome resolution: one biome id per BIOME_CELL_SIZE^3 block cell. Climate is
   // a low-frequency field, so storing one biome per block would cost 64x the
   // memory to record a value that barely changes across a cell.
@@ -105,9 +107,14 @@ typedef struct {
 
 // One surface patch kind: a block replacing the dry surface block on an area
 // share Coverage of the biome, in patches drawn by world/surface_rules.h.
+// A mixed patch draws MixCount blocks by weight instead (MixWeights are
+// cumulative, the last one the total), in kinds a few blocks across.
 typedef struct {
   int BlockId;
   float Coverage;
+  int MixCount;
+  int MixIds[MAX_PATCH_MIX];
+  int MixWeights[MAX_PATCH_MIX];
 } BiomeSurfacePatch;
 
 // One prefab structure a biome can place, with its relative selection weight.
@@ -180,6 +187,16 @@ typedef struct {
   // Optional surface patches (world/surface_rules.h), in declaration order.
   BiomeSurfacePatch Patches[MAX_BIOME_SURFACE_PATCHES];
   int PatchCount;
+  // The patches also replace the top block of the floor under water.
+  bool UnderwaterPatches;
+  // Optional underwater flora (world/feature.h): submerged kinds grown into
+  // the water cell above floor blocks under at least UnderwaterFloraMinDepth
+  // blocks of water, on UnderwaterFloraDensity of those columns.
+  BiomeFloraEntry UnderwaterFlora[MAX_BIOME_FLORA];
+  int UnderwaterFloraCount;
+  int UnderwaterFloraTotalWeight;
+  float UnderwaterFloraDensity;
+  int UnderwaterFloraMinDepth;
   // Registry ids of the biomes this sub-biome is carved out of; ParentCount 0
   // for a biome that competes in the nearest-range selection itself.
   int ParentIds[MAX_BIOME_PARENTS];

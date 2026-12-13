@@ -1,0 +1,12 @@
+{
+  "id": 668,
+  "name": "dead_bubble_coral_fan",
+  "displayName": "Dead Bubble Coral Fan",
+  "category": "natural",
+  "texTop": "dead_bubble_coral_fan",
+  "texBottom": "dead_bubble_coral_fan",
+  "texSide": "dead_bubble_coral_fan",
+  "isTransparent": true,
+  "render": "cross",
+  "submerged": true
+}

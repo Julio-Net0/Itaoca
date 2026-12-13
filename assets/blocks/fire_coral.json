@@ -7,5 +7,6 @@
   "texBottom": "fire_coral",
   "texSide": "fire_coral",
   "isTransparent": true,
-  "render": "cross"
+  "render": "cross",
+  "submerged": true
 }

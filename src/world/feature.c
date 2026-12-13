@@ -186,9 +186,10 @@ PrefabReach MaxPrefabReach(void) {
     Reach.Footprint = (Footprint > Reach.Footprint) ? Footprint : Reach.Footprint;
     Reach.Below = (Below > Reach.Below) ? Below : Reach.Below;
     Reach.Above = (Above > Reach.Above) ? Above : Reach.Above;
-    Reach.WaterDepth = (PrefabVal->MaxWaterDepth > Reach.WaterDepth)
-                           ? PrefabVal->MaxWaterDepth
-                           : Reach.WaterDepth;
+    if (PrefabVal->Canopy.HasCanopy &&
+        PrefabVal->MaxWaterDepth > Reach.WaterDepth) {
+      Reach.WaterDepth = PrefabVal->MaxWaterDepth;
+    }
   }
   return Reach;
 }
@@ -747,6 +748,8 @@ ExitPrefabSearch:
 // a column's existence roll and its kind roll do not correlate.
 #define FLORA_EXIST_SALT 0xF10A0DEC0DE00001ULL
 #define FLORA_KIND_SALT 0xF10A0DEC0DE00002ULL
+#define UNDERWATER_FLORA_EXIST_SALT 0xF10A0DEC0DE00003ULL
+#define UNDERWATER_FLORA_KIND_SALT 0xF10A0DEC0DE00004ULL
 
 static bool FloraGrowsIn(const BiomeFloraEntry *Entry, FloraZone Zone) {
   return Zone == FLORA_ZONE_ANY || Entry->Zone == FLORA_ZONE_ANY ||
@@ -838,14 +841,117 @@ static void GrowFlora(Chunk *ChunkVal, int Lx, int Ly, int Lz,
   }
 }
 
+// The highest underwater flora density among the cube's biome cells, 0 when
+// none grows underwater flora.
+static float CubeUnderwaterDensity(const Chunk *ChunkVal) {
+  float Max = 0.0F;
+  for (int Cx = 0; Cx < CHUNK_SIZE; Cx += BIOME_CELL_SIZE) {
+    for (int Cy = 0; Cy < CHUNK_SIZE; Cy += BIOME_CELL_SIZE) {
+      for (int Cz = 0; Cz < CHUNK_SIZE; Cz += BIOME_CELL_SIZE) {
+        const BiomeType *Biome =
+            GetBiomeDef(GetChunkBiomeAtLocal(ChunkVal, Cx, Cy, Cz));
+        if (Biome->UnderwaterFloraCount > 0 &&
+            Biome->UnderwaterFloraDensity > Max) {
+          Max = Biome->UnderwaterFloraDensity;
+        }
+      }
+    }
+  }
+  return Max;
+}
+
+static const BiomeFloraEntry *PickUnderwaterFlora(const BiomeType *Biome,
+                                                  uint64_t Hash) {
+  int Count = (Biome->UnderwaterFloraCount < MAX_BIOME_FLORA)
+                  ? Biome->UnderwaterFloraCount
+                  : MAX_BIOME_FLORA;
+  int Roll = (int)(Hash % (uint64_t)Biome->UnderwaterFloraTotalWeight);
+  for (int Idx = 0; Idx < Count - 1; Idx++) {
+    Roll -= Biome->UnderwaterFlora[Idx].Weight;
+    if (Roll < 0) {
+      return &Biome->UnderwaterFlora[Idx];
+    }
+  }
+  return &Biome->UnderwaterFlora[Count - 1];
+}
+
+// Submerged flora in the water cell above the floor: the highest non-water
+// block below the water of a column, with at least the biome's minimum depth
+// of water over it, that is its surface, underwater or patch block. The
+// plant takes the water's cell, so no air is ever opened.
+static void PlaceUnderwaterFlora(Chunk *ChunkVal, const ColumnEntry *Column,
+                                 uint64_t Seed) {
+  const uint64_t MASK16 = 0xFFFFULL;
+  const float DENSITY_SCALE = 65536.0F;
+  int BaseY = ChunkVal->ChunkY * CHUNK_SIZE;
+  // The highest plant cell keeps a water block above it, so a plant needs a
+  // water level at least two blocks above the cube's base.
+  if (Column->MaxWater - BaseY - 1 < 1) {
+    return;
+  }
+  // A column's existence roll above the cube's highest density can pass in
+  // no biome cell, so it is rejected before its floor is searched.
+  float MaxDensity = CubeUnderwaterDensity(ChunkVal);
+  if (MaxDensity <= 0.0F) {
+    return;
+  }
+  BlockID Water = TerrainFluidBlock(CAVE_FLUID_WATER);
+  for (int Lx = 0; Lx < CHUNK_SIZE; Lx++) {
+    for (int Lz = 0; Lz < CHUNK_SIZE; Lz++) {
+      int WaterLevel = ColumnEntryWaterLevel(Column, Lx, Lz);
+      int High = WaterLevel - BaseY - 1;
+      if (High < 1) {
+        continue;
+      }
+      High = (High < CHUNK_SIZE - 1) ? High : CHUNK_SIZE - 1;
+      if (ChunkGetLocal(ChunkVal, Lx, High, Lz) != Water) {
+        continue;
+      }
+      int WorldX = (ChunkVal->ChunkX * CHUNK_SIZE) + Lx;
+      int WorldZ = (ChunkVal->ChunkZ * CHUNK_SIZE) + Lz;
+      uint64_t ExistHash =
+          HashCell(WorldX, WorldZ, Seed ^ UNDERWATER_FLORA_EXIST_SALT);
+      float Roll = (float)(ExistHash & MASK16) / DENSITY_SCALE;
+      if (Roll >= MaxDensity) {
+        continue;
+      }
+      int Floor = High - 1;
+      while (Floor >= 0 && ChunkGetLocal(ChunkVal, Lx, Floor, Lz) == Water) {
+        Floor--;
+      }
+      if (Floor < 0) {
+        continue;
+      }
+      const BiomeType *Biome =
+          GetBiomeDef(GetChunkBiomeAtLocal(ChunkVal, Lx, Floor, Lz));
+      BlockID Ground = ChunkGetLocal(ChunkVal, Lx, Floor, Lz);
+      if (Biome->UnderwaterFloraCount == 0 ||
+          WaterLevel - (BaseY + Floor) < Biome->UnderwaterFloraMinDepth ||
+          (Ground != (BlockID)Biome->SurfaceBlockId &&
+           Ground != (BlockID)Biome->UnderwaterBlockId &&
+           !SurfaceIsPatchBlock(Biome, Ground))) {
+        continue;
+      }
+      if (Roll >= Biome->UnderwaterFloraDensity) {
+        continue;
+      }
+      const BiomeFloraEntry *Flora = PickUnderwaterFlora(
+          Biome, HashCell(WorldX, WorldZ, Seed ^ UNDERWATER_FLORA_KIND_SALT));
+      (*ChunkVal->Blocks)[Lx][Floor + 1][Lz] = (BlockID)Flora->BlockId;
+    }
+  }
+}
+
 void PlaceChunkFlora(Chunk *ChunkVal, const ColumnEntry *Column) {
-  // Uniform cubes hold no surface block with air above it inside the cube.
+  // Uniform cubes hold no surface block with air or water above it inside the
+  // cube.
   if (ChunkVal->Blocks == (DenseBlockBuffer *)0) {
     return;
   }
   uint64_t Seed = GetWorldSeed();
   const uint64_t MASK16 = 0xFFFFULL;
   const float DENSITY_SCALE = 65536.0F;
+  PlaceUnderwaterFlora(ChunkVal, Column, Seed);
 
   // An all-air or all-solid cube holds no surface with air above it, and a
   // cube wholly at or below the water level of every column grows nothing.

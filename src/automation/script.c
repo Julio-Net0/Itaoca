@@ -1,6 +1,7 @@
 #include "automation/script.h"
 #include "automation/skylight_map.h"
 #include "automation/worldgen_preview.h"
+#include "automation/worldgen_reef.h"
 #include "automation/worldgen_surface.h"
 
 #include "core/fileio.h"
@@ -126,6 +127,7 @@ typedef enum {
   SCRIPT_OP_WORLDGEN_BIOME_MAP,
   SCRIPT_OP_WORLDGEN_ATLAS,
   SCRIPT_OP_WORLDGEN_SURFACE,
+  SCRIPT_OP_WORLDGEN_REEF,
   SCRIPT_OP_SKYLIGHT_MAP,
   SCRIPT_OP_QUIT
 } ScriptOpKind;
@@ -587,6 +589,44 @@ static bool ParseWorldgenAtlas(char **Tokens, int TokenCount, int LineNumber,
                          Tokens[1], LineText);
 }
 
+// "worldgen_reef <name> <centerX|spawn> <centerZ|spawn> <sites>".
+static bool ParseWorldgenReef(char **Tokens, int TokenCount, int LineNumber,
+                              const char *LineText) {
+  if (TokenCount != WORLDGEN_PREVIEW_TOKENS) {
+    ParseError(LineNumber, "expected \"worldgen_reef <name> <centerX> "
+                           "<centerZ> <sites>\" (center may be \"spawn spawn\")");
+    return false;
+  }
+  if (!IsSafeOutputName(Tokens[1])) {
+    ParseError(LineNumber, "worldgen_reef name must be 1-63 characters of "
+                           "[A-Za-z0-9_-]");
+    return false;
+  }
+  int CenterX = 0;
+  int CenterZ = 0;
+  int Sites = 0;
+  bool AtSpawn = CompareString(Tokens[2], "spawn") == 0 &&
+                 CompareString(Tokens[3], "spawn") == 0;
+  if ((!AtSpawn && (!ParseSignedInt(Tokens[2], &CenterX) ||
+                    !ParseSignedInt(Tokens[3], &CenterZ))) ||
+      !ParseSignedInt(Tokens[4], &Sites)) {
+    ParseError(LineNumber, "worldgen_reef center must be two integers or "
+                           "\"spawn spawn\", and sites an integer");
+    return false;
+  }
+  if (Sites < WORLDGEN_REEF_MIN_SITES || Sites > WORLDGEN_REEF_MAX_SITES) {
+    ParseError(LineNumber, "worldgen_reef sites must be within 1..16");
+    return false;
+  }
+  return AppendStatement((ScriptStatement){.Kind = SCRIPT_OP_WORLDGEN_REEF,
+                                           .Line = LineNumber,
+                                           .Count = Sites,
+                                           .PreviewX = CenterX,
+                                           .PreviewZ = CenterZ,
+                                           .PreviewAtSpawn = AtSpawn},
+                         Tokens[1], LineText);
+}
+
 // "worldgen_surface <name> <centerX|spawn> <centerZ|spawn> <tiles>".
 static bool ParseWorldgenSurface(char **Tokens, int TokenCount, int LineNumber,
                                  const char *LineText) {
@@ -952,6 +992,10 @@ static bool ParseStatement(char *Statement, int LineNumber) {
 
   if (CompareString(Tokens[0], "worldgen_surface") == 0) {
     return ParseWorldgenSurface(Tokens, TokenCount, LineNumber, LineText);
+  }
+
+  if (CompareString(Tokens[0], "worldgen_reef") == 0) {
+    return ParseWorldgenReef(Tokens, TokenCount, LineNumber, LineText);
   }
 
   // "skylight_map <name> [radius]": sky light heatmaps around the player.
@@ -2344,6 +2388,25 @@ void ScriptStep(ChatState *Chat, GameCamera *Camera, Player *PlayerVal,
         return;
       }
       ScriptLog("      | wrote %s_surface.json in %.2f s", Step->Name,
+                PlatformGetTime() - Start);
+      break;
+    }
+    case SCRIPT_OP_WORLDGEN_REEF: {
+      char Reason[WORLDGEN_REEF_ERROR_CHARS];
+      int CenterX = Step->PreviewX;
+      int CenterZ = Step->PreviewZ;
+      if (Step->PreviewAtSpawn) {
+        SpawnPoint Spawn = FindSpawnColumn(GetWorldSeed());
+        CenterX = Spawn.X;
+        CenterZ = Spawn.Z;
+      }
+      double Start = PlatformGetTime();
+      if (!WorldgenReefWrite(State->OutDir, Step->Name, CenterX, CenterZ,
+                             Step->Count, Reason, (int)sizeof(Reason))) {
+        ScriptFail(Step->Line, Reason);
+        return;
+      }
+      ScriptLog("      | wrote %s_reef.json in %.2f s", Step->Name,
                 PlatformGetTime() - Start);
       break;
     }

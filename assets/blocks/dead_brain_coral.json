@@ -7,5 +7,6 @@
   "texBottom": "dead_brain_coral",
   "texSide": "dead_brain_coral",
   "isTransparent": true,
-  "render": "cross"
+  "render": "cross",
+  "submerged": true
 }

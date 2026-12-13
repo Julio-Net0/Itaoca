@@ -78,8 +78,10 @@ typedef struct {
   bool AllowMirror;
   // Water blocks above the ground the anchor may stand under (prefab
   // "maxWaterDepth"); a prefab with one stamps over water too. 0 keeps the
-  // anchor above the water level.
+  // anchor above the water level. MinWaterDepth ("minWaterDepth") is the
+  // least water it needs over the ground, 0 for none.
   int MaxWaterDepth;
+  int MinWaterDepth;
   // Deepest root leg (PrefabCell RootDepth); 0 without "rootBlocks".
   int RootDepth;
   PrefabCanopy Canopy;

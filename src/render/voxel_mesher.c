@@ -9,6 +9,7 @@
 #include "world/cave_fields.h"
 #include "world/chunk.h"
 
+#include <emmintrin.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -65,6 +66,12 @@ typedef struct {
     uint8_t ById[BLOCK_REGISTRY_SIZE];
     // What GetBlockDef resolves an id past the registry to.
     uint8_t Unregistered;
+    // The water of each submerged block, air for every other id, and the id
+    // range holding every submerged block (SubmergedMin + SubmergedSpan).
+    BlockID SubmergedFluid[BLOCK_REGISTRY_SIZE];
+    bool AnySubmerged;
+    BlockID SubmergedMin;
+    BlockID SubmergedSpan;
 } CullClassTable;
 
 static CullClassTable *GetCullClassTable(void) {
@@ -93,6 +100,19 @@ static void InitCullClassTable(void) {
     // shows every face behind it.
     Table->ById[BLOCK_ID_AIR] = (uint8_t)CULL_PASSES;
     Table->Unregistered = ClassifyBlockDef(GetBlockDef(BLOCK_REGISTRY_SIZE));
+    Table->AnySubmerged = false;
+    int Min = BLOCK_REGISTRY_SIZE;
+    int Max = 0;
+    for (int Id = 0; Id < BLOCK_REGISTRY_SIZE; Id++) {
+        Table->SubmergedFluid[Id] = BlockSubmergedFluid((BlockID)Id);
+        if (Table->SubmergedFluid[Id] != BLOCK_ID_AIR) {
+            Table->AnySubmerged = true;
+            Min = (Id < Min) ? Id : Min;
+            Max = Id;
+        }
+    }
+    Table->SubmergedMin = (BlockID)(Table->AnySubmerged ? Min : 0);
+    Table->SubmergedSpan = (BlockID)(Table->AnySubmerged ? Max - Min : 0);
 }
 
 static uint32_t CullClassOf(const CullClassTable *Table, BlockID Id) {
@@ -998,9 +1018,46 @@ static void AddCrossQuad(VoxelMesher *State, const int Verts[4][3],
     EmitQuadVertices(&State->Sets[MESH_TARGET_CUTOUT], Corners, false);
 }
 
-// Per-block pass for cross billboards: two diagonals across the voxel, each
-// emitted front and back so the quads are visible from either side regardless
-// of face-culling state.
+// Two diagonals across the voxel, each emitted front and back so the quads
+// are visible from either side regardless of face-culling state.
+static void EmitCross(const ChunkSnapshot *Snap, VoxelMesher *State,
+                      const BlockType *Def, int X, int Y, int Z) {
+    int Wx = (Snap->ChunkX * CHUNK_SIZE) + X;
+    int Wy = (Snap->ChunkY * CHUNK_SIZE) + Y;
+    int Wz = (Snap->ChunkZ * CHUNK_SIZE) + Z;
+    uint16_t Tint565 = ColorToRgb565(
+        ComputeBlockTint(Snap, Wx, Wy, Wz, Def));
+    int Layer = Def->TexTop;
+
+    int X0 = X;
+    int Y0 = Y;
+    int Z0 = Z;
+    int X1 = X0 + 1;
+    int Y1 = Y0 + 1;
+    int Z1 = Z0 + 1;
+
+    // Diagonal A: (X0,Z0) -> (X1,Z1). Diagonal B: (X0,Z1) -> (X1,Z0).
+    int DiagA[4][3] = {
+        {X0, Y0, Z0}, {X1, Y0, Z1}, {X1, Y1, Z1}, {X0, Y1, Z0}
+    };
+    int DiagArev[4][3] = {
+        {X1, Y0, Z1}, {X0, Y0, Z0}, {X0, Y1, Z0}, {X1, Y1, Z1}
+    };
+    int DiagB[4][3] = {
+        {X0, Y0, Z1}, {X1, Y0, Z0}, {X1, Y1, Z0}, {X0, Y1, Z1}
+    };
+    int DiagBrev[4][3] = {
+        {X1, Y0, Z0}, {X0, Y0, Z1}, {X0, Y1, Z1}, {X1, Y1, Z0}
+    };
+
+    AddCrossQuad(State, DiagA, Layer, Tint565);
+    AddCrossQuad(State, DiagArev, Layer, Tint565);
+    AddCrossQuad(State, DiagB, Layer, Tint565);
+    AddCrossQuad(State, DiagBrev, Layer, Tint565);
+}
+
+// Per-block pass for cross billboards, then the submerged ones the cube
+// passes saw as water.
 static void BuildCrossPass(const ChunkSnapshot *Snap, VoxelMesher *State) {
     for (int X = 0; X < CHUNK_SIZE; X++) {
         for (int Y = 0; Y < CHUNK_SIZE; Y++) {
@@ -1008,42 +1065,74 @@ static void BuildCrossPass(const ChunkSnapshot *Snap, VoxelMesher *State) {
                 BlockID Id = SnapshotBlockAt(Snap, X, Y, Z);
                 if (Id == 0) { continue; }
 
-                BlockType *Def = GetBlockDef(Id);
-                if (Def->RenderType != BLOCK_RENDER_CROSS) { continue; }
-
-                int Wx = (Snap->ChunkX * CHUNK_SIZE) + X;
-                int Wy = (Snap->ChunkY * CHUNK_SIZE) + Y;
-                int Wz = (Snap->ChunkZ * CHUNK_SIZE) + Z;
-                uint16_t Tint565 = ColorToRgb565(
-                    ComputeBlockTint(Snap, Wx, Wy, Wz, Def));
-                int Layer = Def->TexTop;
-
-                int X0 = X;
-                int Y0 = Y;
-                int Z0 = Z;
-                int X1 = X0 + 1;
-                int Y1 = Y0 + 1;
-                int Z1 = Z0 + 1;
-
-                // Diagonal A: (X0,Z0) -> (X1,Z1). Diagonal B: (X0,Z1) -> (X1,Z0).
-                int DiagA[4][3] = {
-                    {X0, Y0, Z0}, {X1, Y0, Z1}, {X1, Y1, Z1}, {X0, Y1, Z0}
-                };
-                int DiagArev[4][3] = {
-                    {X1, Y0, Z1}, {X0, Y0, Z0}, {X0, Y1, Z0}, {X1, Y1, Z1}
-                };
-                int DiagB[4][3] = {
-                    {X0, Y0, Z1}, {X1, Y0, Z0}, {X1, Y1, Z0}, {X0, Y1, Z1}
-                };
-                int DiagBrev[4][3] = {
-                    {X1, Y0, Z0}, {X0, Y0, Z1}, {X0, Y1, Z1}, {X1, Y1, Z0}
-                };
-
-                AddCrossQuad(State, DiagA, Layer, Tint565);
-                AddCrossQuad(State, DiagArev, Layer, Tint565);
-                AddCrossQuad(State, DiagB, Layer, Tint565);
-                AddCrossQuad(State, DiagBrev, Layer, Tint565);
+                const BlockType *Def = GetBlockDef(Id);
+                if (Def->RenderType == BLOCK_RENDER_CROSS) {
+                    EmitCross(Snap, State, Def, X, Y, Z);
+                }
             }
+        }
+    }
+    for (int Idx = 0; Idx < State->SubmergedCount; Idx++) {
+        const BlockType *Def = GetBlockDef(State->SubmergedIds[Idx]);
+        int Cell = State->SubmergedCells[Idx];
+        if (Def->RenderType == BLOCK_RENDER_CROSS) {
+            EmitCross(Snap, State, Def, Cell / (CHUNK_SIZE * CHUNK_SIZE),
+                      (Cell / CHUNK_SIZE) % CHUNK_SIZE, Cell % CHUNK_SIZE);
+        }
+    }
+}
+
+// Replaces every submerged block of the grid, margin included, by its water,
+// so water culls against it as against water, and keeps the chunk's own ones
+// for the cross pass. A grid without any is left as it was.
+static void FoldSubmergedCell(const CullClassTable *Table, BlockID *Cells,
+                              int Index, VoxelMesher *Mesher) {
+    enum { SPAN = SNAPSHOT_BLOCK_SPAN };
+    BlockID Id = Cells[Index];
+    BlockID Fluid = (Id < BLOCK_REGISTRY_SIZE) ? Table->SubmergedFluid[Id] : BLOCK_ID_AIR;
+    if (Fluid == BLOCK_ID_AIR) {
+        return;
+    }
+    Cells[Index] = Fluid;
+    int X = Index / (SPAN * SPAN);
+    int Y = (Index / SPAN) % SPAN;
+    int Z = Index % SPAN;
+    bool Inside = X > 0 && X <= CHUNK_SIZE && Y > 0 && Y <= CHUNK_SIZE && Z > 0 &&
+                  Z <= CHUNK_SIZE;
+    if (Inside) {
+        int Count = Mesher->SubmergedCount++;
+        Mesher->SubmergedCells[Count] = (uint16_t)(((X - 1) * CHUNK_SIZE * CHUNK_SIZE) +
+                                                   ((Y - 1) * CHUNK_SIZE) + (Z - 1));
+        Mesher->SubmergedIds[Count] = Id;
+    }
+}
+
+// Eight cells per step: a group with no id inside the submerged range is
+// skipped without a table read.
+static void FoldSubmerged(ChunkSnapshot *Snap, VoxelMesher *Mesher) {
+    const CullClassTable *Table = GetCullClassTable();
+    Mesher->SubmergedCount = 0;
+    if (!Table->AnySubmerged) {
+        return;
+    }
+    enum {
+        CELLS = SNAPSHOT_BLOCK_SPAN * SNAPSHOT_BLOCK_SPAN * SNAPSHOT_BLOCK_SPAN,
+        LANES = 8
+    };
+    _Static_assert(CELLS % LANES == 0, "the snapshot grid splits into lane groups");
+    BlockID *Cells = &Snap->Blocks[0][0][0];
+    const __m128i MIN = _mm_set1_epi16((short)Table->SubmergedMin);
+    const __m128i SPAN = _mm_set1_epi16((short)Table->SubmergedSpan);
+    const __m128i ZERO = _mm_setzero_si128();
+    for (int Base = 0; Base < CELLS; Base += LANES) {
+        __m128i Ids = _mm_loadu_si128((const __m128i *)&Cells[Base]);
+        // Zero exactly where Min <= id <= Min + Span (unsigned).
+        __m128i Over = _mm_subs_epu16(_mm_sub_epi16(Ids, MIN), SPAN);
+        if (_mm_movemask_epi8(_mm_cmpeq_epi16(Over, ZERO)) == 0) {
+            continue;
+        }
+        for (int Lane = 0; Lane < LANES; Lane++) {
+            FoldSubmergedCell(Table, Cells, Base + Lane, Mesher);
         }
     }
 }
@@ -1064,6 +1153,7 @@ static void ResetMesher(VoxelMesher *Mesher, const VoxelLodBiomes *LodBiomes) {
         Mesher->LodWallQuads[Side] = 0;
     }
     Mesher->Truncated = false;
+    Mesher->SubmergedCount = 0;
 }
 
 static void BuildCubeFaces(VoxelMesher *Mesher, const ChunkSnapshot *Snap) {
@@ -1074,8 +1164,9 @@ static void BuildCubeFaces(VoxelMesher *Mesher, const ChunkSnapshot *Snap) {
     }
 }
 
-void VoxelMeshChunk(VoxelMesher *Mesher, const ChunkSnapshot *Snap) {
+void VoxelMeshChunk(VoxelMesher *Mesher, ChunkSnapshot *Snap) {
     ResetMesher(Mesher, NULL);
+    FoldSubmerged(Snap, Mesher);
     BuildCubeFaces(Mesher, Snap);
     BuildRockCapPass(Snap, &Mesher->Cull, Mesher);
     BuildCrossPass(Snap, Mesher);

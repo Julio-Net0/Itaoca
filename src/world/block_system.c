@@ -6,6 +6,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+// The fluid a submerged block holds.
+#define SUBMERGED_FLUID_NAME "Water"
+
 enum {
   MAX_FILES_LIMIT = 1024,
   HEX_COLOR_CHANNELS = 3,
@@ -143,6 +146,8 @@ void InitBlockRegistry(void) {
     BlockRegistry[Idx].IsTransparent = true;
     BlockRegistry[Idx].IsSolid = true;
     BlockRegistry[Idx].SideCap = false;
+    BlockRegistry[Idx].IsSubmerged = false;
+    BlockRegistry[Idx].FluidId = BLOCK_ID_AIR;
   }
 
   char (*TextureNames)[MAX_TEXTURE_NAME_SIZE] = GetTextureRegistry();
@@ -447,12 +452,40 @@ bool ParseBlockFile(const char *FilePath) {
     Block->RenderType = BLOCK_RENDER_CUBE;
   }
 
+  cJSON *SubmergedItem = cJSON_GetObjectItemCaseSensitive(Json, "submerged");
+  Block->IsSubmerged = (cJSON_IsTrue(SubmergedItem) != 0);
+
   // No per-block line: with hundreds of definitions, writing one line each to
   // a visible Windows console costs about a second of startup. The loader logs
   // the total, and errors are still reported per file.
   cJSON_Delete(Json);
   free(FileContent);
   return true;
+}
+
+// A submerged block holds water; without a water block it is an ordinary one.
+static void ResolveSubmergedFluids(void) {
+  int Water = GetBlockIdByName(SUBMERGED_FLUID_NAME);
+  BlockType *BlockRegistry = GetBlockRegistry();
+  for (int Id = 0; Id < BLOCK_REGISTRY_SIZE; Id++) {
+    BlockType *Block = &BlockRegistry[Id];
+    if (Block->Id != Id || !Block->IsSubmerged) {
+      continue;
+    }
+    if (Water <= BLOCK_ID_AIR) {
+      fprintf(stderr, "BLOCK_SYSTEM: %s is submerged but no %s block is loaded\n",
+              Block->Name, SUBMERGED_FLUID_NAME);
+      Block->IsSubmerged = false;
+      continue;
+    }
+    Block->FluidId = Water;
+  }
+}
+
+BlockID BlockSubmergedFluid(BlockID Id) {
+  const BlockType *Def = GetBlockDef((int)Id);
+  return (Def->Id == (int)Id && Def->IsSubmerged) ? (BlockID)Def->FluidId
+                                                   : (BlockID)BLOCK_ID_AIR;
 }
 
 void LoadAllBlockDefinitions(const char *DirectoryPath) {
@@ -478,6 +511,7 @@ void LoadAllBlockDefinitions(const char *DirectoryPath) {
   }
 
   *GetLoadedBlocksCountPtr() = LoadedCount;
+  ResolveSubmergedFluids();
 
   if (LoadedCount == 0) {
     fprintf(stderr, "BLOCK_SYSTEM: No .json file found in %s\n", Path);

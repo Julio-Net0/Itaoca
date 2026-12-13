@@ -1190,7 +1190,7 @@ void RendererBuildMeshJob(int JobId, int MesherSlot) {
     // The blended tints are derived from the captured biome cells here, on
     // the worker, so the main thread's capture does not pay for them.
     SnapshotBlendTints(&Job->Snapshot);
-    VoxelMeshChunk(&State->Mesher, Snap);
+    VoxelMeshChunk(&State->Mesher, &Job->Snapshot);
     PROFILE_END(MeshBuildStart, PROFILE_MESH_BUILD);
 
     PROFILE_BEGIN(VisibilityStart);

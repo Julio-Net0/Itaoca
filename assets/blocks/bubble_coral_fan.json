@@ -1,0 +1,12 @@
+{
+  "id": 663,
+  "name": "bubble_coral_fan",
+  "displayName": "Bubble Coral Fan",
+  "category": "natural",
+  "texTop": "bubble_coral_fan",
+  "texBottom": "bubble_coral_fan",
+  "texSide": "bubble_coral_fan",
+  "isTransparent": true,
+  "render": "cross",
+  "submerged": true
+}

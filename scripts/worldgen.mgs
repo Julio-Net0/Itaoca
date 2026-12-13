@@ -14,10 +14,13 @@
 # surface_surface.json: surface statistics of 8 x 8 tiles of 128 x 128 blocks
 # over the same window (rock, soil and snow per slope band, patches, cover),
 # from the real generator, for the surface gates.
+# reef_reef.json: reef floor, coral head and plant statistics of 6 Coral Reef
+# sites located from the window, for the reef gates.
 
 wait loaded
 worldgen_preview spawn spawn spawn 256
 worldgen_biome_map world spawn spawn 65536 64
 worldgen_surface surface spawn spawn 8
+worldgen_reef reef spawn spawn 6
 state worldgen
 quit

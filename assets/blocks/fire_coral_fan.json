@@ -1,0 +1,12 @@
+{
+  "id": 664,
+  "name": "fire_coral_fan",
+  "displayName": "Fire Coral Fan",
+  "category": "natural",
+  "texTop": "fire_coral_fan",
+  "texBottom": "fire_coral_fan",
+  "texSide": "fire_coral_fan",
+  "isTransparent": true,
+  "render": "cross",
+  "submerged": true
+}

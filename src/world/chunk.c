@@ -798,7 +798,8 @@ static int FillCubePerBlock(Chunk *ChunkVal, const ColumnEntry *Column,
           }
           bool Steep = Slope > GetBiomeParams()->SteepSlope;
           int Rule = SURFACE_RULE_DEFAULT;
-          if (Depth >= 0 && GlobalY + Depth <= WaterLevel + 1) {
+          if (Depth >= 0 && GlobalY + Depth <= WaterLevel + 1 &&
+              !(Depth == 0 && Biome->UnderwaterPatches)) {
             Rule = SurfaceRuleWetBlock(Biome, Slope);
           } else if (Depth >= 0) {
             if (!HaveSurface) {

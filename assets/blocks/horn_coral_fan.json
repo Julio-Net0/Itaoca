@@ -1,0 +1,12 @@
+{
+  "id": 665,
+  "name": "horn_coral_fan",
+  "displayName": "Horn Coral Fan",
+  "category": "natural",
+  "texTop": "horn_coral_fan",
+  "texBottom": "horn_coral_fan",
+  "texSide": "horn_coral_fan",
+  "isTransparent": true,
+  "render": "cross",
+  "submerged": true
+}

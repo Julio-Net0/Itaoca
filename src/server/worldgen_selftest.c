@@ -1892,6 +1892,103 @@ static bool CheckRootLegs(SelfTestScratch *Scratch, uint64_t Seed) {
   return true;
 }
 
+// Coral reef plants (submerged blocks): around a Coral Reef found from the
+// origin, every plant stands with no air beside it inside its cube, under at
+// least its biome's minimum depth of water.
+enum {
+  REEF_SEARCH_RADIUS = 32768,
+  REEF_COLUMN_REACH = 2,
+  REEF_CUBE_MARGIN = 16,
+  REEF_FACES = 6
+};
+
+typedef struct {
+  int Plants;
+  int AirBeside;
+  int Shallow;
+} ReefTally;
+
+static void TallyReefCube(const Chunk *Cube, const ColumnEntry *Column,
+                          ReefTally *Tally) {
+  static const int OFFSETS[REEF_FACES][3] = {{1, 0, 0},  {-1, 0, 0},
+                                             {0, 1, 0},  {0, -1, 0},
+                                             {0, 0, 1},  {0, 0, -1}};
+  int BaseY = Cube->ChunkY * CHUNK_SIZE;
+  for (int X = 0; X < CHUNK_SIZE; X++) {
+    for (int Y = 0; Y < CHUNK_SIZE; Y++) {
+      for (int Z = 0; Z < CHUNK_SIZE; Z++) {
+        BlockID Id = (*Cube->Blocks)[X][Y][Z];
+        if (BlockSubmergedFluid(Id) == (BlockID)BLOCK_ID_AIR) {
+          continue;
+        }
+        Tally->Plants++;
+        for (int Face = 0; Face < REEF_FACES; Face++) {
+          int Nx = X + OFFSETS[Face][0];
+          int Ny = Y + OFFSETS[Face][1];
+          int Nz = Z + OFFSETS[Face][2];
+          if (Nx >= 0 && Ny >= 0 && Nz >= 0 && Nx < CHUNK_SIZE &&
+              Ny < CHUNK_SIZE && Nz < CHUNK_SIZE &&
+              (*Cube->Blocks)[Nx][Ny][Nz] == (BlockID)BLOCK_ID_AIR) {
+            Tally->AirBeside++;
+          }
+        }
+        const BiomeType *Biome =
+            GetBiomeDef(GetChunkBiomeAtLocal(Cube, X, Y, Z));
+        int Ground = BaseY + Y - 1;
+        if (ColumnEntryWaterLevel(Column, X, Z) - Ground <
+            Biome->UnderwaterFloraMinDepth) {
+          Tally->Shallow++;
+        }
+      }
+    }
+  }
+}
+
+static bool CheckReefPlants(SelfTestScratch *Scratch, uint64_t Seed) {
+  int BiomeId = FindBiomeByName("Coral Reef");
+  int FoundX = 0;
+  int FoundZ = 0;
+  float Distance = 0.0F;
+  if (BiomeId < 0 || GetBiomeDef(BiomeId)->UnderwaterFloraCount == 0 ||
+      !FindBiomeLocation(BiomeId, 0, 0, REEF_SEARCH_RADIUS, Seed, &FoundX,
+                         &FoundZ, &Distance)) {
+    LogInfo("WORLDGEN_TEST: no Coral Reef with underwater flora within %d "
+            "blocks, reef plants unchecked",
+            REEF_SEARCH_RADIUS);
+    return true;
+  }
+  ReefTally Tally = {0, 0, 0};
+  int CenterX = FloorDivChunk(FoundX);
+  int CenterZ = FloorDivChunk(FoundZ);
+  static ColumnEntry SEntry;
+  for (int Cx = CenterX - REEF_COLUMN_REACH; Cx <= CenterX + REEF_COLUMN_REACH;
+       Cx++) {
+    for (int Cz = CenterZ - REEF_COLUMN_REACH;
+         Cz <= CenterZ + REEF_COLUMN_REACH; Cz++) {
+      SEntry = *ColumnCacheLookup(GetColumnCache(COLUMN_CACHE_MAIN_SLOT), Cx,
+                                  Cz, Seed);
+      int Low = FloorDivChunk(SEntry.MinSurface - REEF_CUBE_MARGIN);
+      int High = FloorDivChunk(SEntry.MaxWater);
+      for (int Cy = Low; Cy <= High; Cy++) {
+        (void)GenerateCube(Scratch->Reference, Cx, Cy, Cz, &SEntry, true, NULL);
+        if (Scratch->Reference->Blocks != NULL) {
+          TallyReefCube(Scratch->Reference, &SEntry, &Tally);
+        }
+      }
+    }
+  }
+  if (Tally.Plants == 0 || Tally.AirBeside > 0 || Tally.Shallow > 0) {
+    LogError("WORLDGEN_TEST: FAIL reef plants near (%d, %d): %d plants, %d "
+             "air cells beside them, %d too shallow",
+             FoundX, FoundZ, Tally.Plants, Tally.AirBeside, Tally.Shallow);
+    return false;
+  }
+  LogInfo("WORLDGEN_TEST: ok %d reef plants near (%d, %d), no air beside "
+          "them and none too shallow",
+          Tally.Plants, FoundX, FoundZ);
+  return true;
+}
+
 static bool RunChecks(SelfTestScratch *Scratch) {
   enum { PREPARED_SAMPLES = 512 };
   if (!RunNoiseChecks() || !CheckSplines() ||
@@ -1939,7 +2036,7 @@ static bool RunChecks(SelfTestScratch *Scratch) {
       !CheckFloodRegion(Scratch, Seed) || !CheckFillerRegion(Scratch, Seed) ||
       !CheckModifierRegions(Scratch, Seed) ||
       !CheckCornerPlaneReuse(Scratch, Seed) || !CheckWetStamp(Scratch) ||
-      !CheckRootLegs(Scratch, Seed)) {
+      !CheckRootLegs(Scratch, Seed) || !CheckReefPlants(Scratch, Seed)) {
     return false;
   }
 

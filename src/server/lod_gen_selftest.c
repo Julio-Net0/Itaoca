@@ -217,6 +217,15 @@ static const AgreementMinimums AGREEMENT_MINIMUMS[] = {
      .Surface = {0.0, 94.0, 92.0, 88.0},
      .TreeOccupancy = {0.0, 97.0, 95.5, 94.0},
      .CanopyIou = {0.0, 50.0, 40.0, 25.0}},
+    // Coral reefs (B5d): mixed reef floors, coral heads and submerged plants
+    // under water; minimums as in version 19.
+    {.Version = 20,
+     .Occupancy = {0.0, 95.0, 95.0, 95.0},
+     .TopExact = {0.0, 95.0, 95.0, 90.0},
+     .TopNear = {0.0, 98.0, 98.0, 98.0},
+     .Surface = {0.0, 94.0, 92.0, 88.0},
+     .TreeOccupancy = {0.0, 97.0, 95.5, 94.0},
+     .CanopyIou = {0.0, 50.0, 40.0, 25.0}},
 };
 
 static const AgreementMinimums *FindAgreementMinimums(void) {
