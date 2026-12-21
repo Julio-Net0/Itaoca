@@ -94,6 +94,11 @@ bool ResolveStructureAt(int WorldX, int WorldZ, uint64_t Seed, int *OutBiomeId,
 // The terrain top the structure pass anchors at, through its per-thread memo.
 int FeatureTerrainTop(int WorldX, int WorldZ, uint64_t Seed);
 
+// Invalidates every memoised grid cell resolution, the one all threads share
+// and each thread's own. Call it once before the chunk workers start and
+// whenever a registry the resolution reads changes.
+void FeatureMemoNewEpoch(void);
+
 // What the pass stamps for grid cell (CellX, CellZ), from the pure path: the
 // anchor column, its terrain top, the prefab and its orientation code. False
 // when the cell places nothing.

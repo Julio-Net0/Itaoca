@@ -330,6 +330,8 @@ void InitChunkWorker(int ThreadCount, int RenderDistance) {
     ClampedCount = CacheCount;
   }
 
+  // Once for the pool, before any worker resolves a grid cell.
+  FeatureMemoNewEpoch();
   State->ThreadCount = ClampedCount;
   for (int Idx = 0; Idx < CHUNK_WORKER_MAX_THREADS; Idx++) {
     State->GenerationQueues[Idx].Head = (Chunk *)0;

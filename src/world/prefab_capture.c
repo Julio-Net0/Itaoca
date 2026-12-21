@@ -1,5 +1,6 @@
 #include "world/prefab_capture.h"
 #include "world/prefab.h"
+#include "world/feature.h"
 #include "world/block_system.h"
 #include "world/world.h"
 #include "core/fileio.h"
@@ -176,5 +177,7 @@ bool CaptureSelectionToPrefab(struct World *World, Vec3 CornerA, Vec3 CornerB,
     SetError(OutError, ErrorSize, "Saved but failed to reload");
     return false;
   }
+  // A recapture rewrites a prefab grid cells may already have resolved to.
+  FeatureMemoNewEpoch();
   return true;
 }

@@ -10,6 +10,7 @@
 #include "world/prefab.h"
 #include "persistence/world_save.h"
 #include <math.h>
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
@@ -487,39 +488,163 @@ void PlaceChunkFeatures(Chunk *ChunkVal, ColumnCache *Cache, bool AllowSkip) {
   }
 }
 
-// Whole-candidate memo, per thread: a cube re-derives every grid cell its
+// Whole-candidate memo in two levels: a cube re-derives every grid cell its
 // footprint margin reaches, and the cubes of a column stack and its neighbours
-// meet the same cells over and over. The resolution is pure (Cache only avoids
-// recomputation), so a hit returns exactly what a fresh resolution would.
+// meet the same cells over and over, on whichever worker owns them. The
+// resolution is pure (Cache only avoids recomputation), so a hit at either
+// level returns exactly what a fresh resolution would. Each thread keeps its
+// own small level; behind it one level shared by every thread, so a cell one
+// worker resolved is not resolved again by the next. Both are indexed by the
+// cell's position in a repeating square window, so cells closer than the
+// window's side never evict each other.
 enum {
-  CANDIDATE_MEMO_SLOTS = 4096
+  CANDIDATE_WINDOW_CELLS = 64,
+  SHARED_WINDOW_CELLS = 256,
+  CACHE_LINE_BYTES = 64
 };
 
 typedef struct {
   int CellX;
   int CellZ;
   uint64_t Seed;
-  bool Valid;
+  uint32_t Epoch;
   bool Placed;
   StructureCandidate Candidate;
 } CandidateMemoEntry;
 
+// One shared slot under a sequence lock: a writer makes the sequence odd while
+// it stores the fields and even again after, and a reader keeps what it read
+// only when the sequence was even and unchanged around its reads. A writer
+// that finds the slot taken skips the store rather than wait. The prefab is
+// kept as its registry index, -1 for none.
+typedef struct {
+  _Alignas(CACHE_LINE_BYTES) _Atomic uint32_t Sequence;
+  _Atomic uint32_t Epoch;
+  _Atomic uint64_t Seed;
+  _Atomic int CellX;
+  _Atomic int CellZ;
+  _Atomic int Placed;
+  _Atomic int WorldX;
+  _Atomic int WorldZ;
+  _Atomic int Surface;
+  _Atomic int BiomeId;
+  _Atomic int PrefabIndex;
+} SharedCandidateSlot;
+
+static SharedCandidateSlot
+    SSharedCandidates[SHARED_WINDOW_CELLS * SHARED_WINDOW_CELLS];
+
+// Epoch 0 marks a slot nothing ever wrote, so the epoch skips it on wrapping.
+static _Atomic uint32_t SCandidateEpoch = 1;
+
+void FeatureMemoNewEpoch(void) {
+  uint32_t Next = atomic_fetch_add(&SCandidateEpoch, 1U) + 1U;
+  if (Next == 0U) {
+    atomic_fetch_add(&SCandidateEpoch, 1U);
+  }
+}
+
+// The registry is a fixed array, so a prefab's index is its offset in it.
+static int PrefabIndexOf(const Prefab *Structure) {
+  return (Structure != NULL) ? (int)(Structure - GetPrefabByIndex(0)) : -1;
+}
+
+// Slot of a cell in a square window of Side cells, a power of two.
+static size_t WindowSlot(int CellX, int CellZ, uint32_t Side) {
+  uint32_t Mask = Side - 1U;
+  return ((size_t)((uint32_t)CellX & Mask) * Side) +
+         (size_t)((uint32_t)CellZ & Mask);
+}
+
+static bool SharedCandidateLoad(SharedCandidateSlot *Slot, int CellX,
+                                int CellZ, uint64_t Seed, uint32_t Epoch,
+                                bool *OutPlaced, StructureCandidate *Out) {
+  uint32_t Before = atomic_load_explicit(&Slot->Sequence, memory_order_acquire);
+  if ((Before & 1U) != 0U) {
+    return false;
+  }
+  uint32_t SlotEpoch = atomic_load_explicit(&Slot->Epoch, memory_order_relaxed);
+  uint64_t SlotSeed = atomic_load_explicit(&Slot->Seed, memory_order_relaxed);
+  int SlotCellX = atomic_load_explicit(&Slot->CellX, memory_order_relaxed);
+  int SlotCellZ = atomic_load_explicit(&Slot->CellZ, memory_order_relaxed);
+  int Placed = atomic_load_explicit(&Slot->Placed, memory_order_relaxed);
+  StructureCandidate Candidate = {
+      .WorldX = atomic_load_explicit(&Slot->WorldX, memory_order_relaxed),
+      .WorldZ = atomic_load_explicit(&Slot->WorldZ, memory_order_relaxed),
+      .Surface = atomic_load_explicit(&Slot->Surface, memory_order_relaxed),
+      .BiomeId = atomic_load_explicit(&Slot->BiomeId, memory_order_relaxed)};
+  int PrefabIndex =
+      atomic_load_explicit(&Slot->PrefabIndex, memory_order_relaxed);
+  atomic_thread_fence(memory_order_acquire);
+  if (atomic_load_explicit(&Slot->Sequence, memory_order_relaxed) != Before ||
+      SlotEpoch != Epoch || SlotSeed != Seed || SlotCellX != CellX ||
+      SlotCellZ != CellZ) {
+    return false;
+  }
+  Candidate.Structure = GetPrefabByIndex(PrefabIndex);
+  *OutPlaced = Placed != 0;
+  *Out = Candidate;
+  return true;
+}
+
+static void SharedCandidateStore(SharedCandidateSlot *Slot, int CellX,
+                                 int CellZ, uint64_t Seed, uint32_t Epoch,
+                                 bool Placed,
+                                 const StructureCandidate *Candidate) {
+  uint32_t Sequence =
+      atomic_load_explicit(&Slot->Sequence, memory_order_relaxed);
+  if ((Sequence & 1U) != 0U ||
+      !atomic_compare_exchange_strong_explicit(&Slot->Sequence, &Sequence,
+                                               Sequence + 1U,
+                                               memory_order_acquire,
+                                               memory_order_relaxed)) {
+    return;
+  }
+  atomic_thread_fence(memory_order_release);
+  atomic_store_explicit(&Slot->Epoch, Epoch, memory_order_relaxed);
+  atomic_store_explicit(&Slot->Seed, Seed, memory_order_relaxed);
+  atomic_store_explicit(&Slot->CellX, CellX, memory_order_relaxed);
+  atomic_store_explicit(&Slot->CellZ, CellZ, memory_order_relaxed);
+  atomic_store_explicit(&Slot->Placed, Placed ? 1 : 0, memory_order_relaxed);
+  atomic_store_explicit(&Slot->WorldX, Candidate->WorldX,
+                        memory_order_relaxed);
+  atomic_store_explicit(&Slot->WorldZ, Candidate->WorldZ,
+                        memory_order_relaxed);
+  atomic_store_explicit(&Slot->Surface, Candidate->Surface,
+                        memory_order_relaxed);
+  atomic_store_explicit(&Slot->BiomeId, Candidate->BiomeId,
+                        memory_order_relaxed);
+  atomic_store_explicit(&Slot->PrefabIndex,
+                        PrefabIndexOf(Candidate->Structure),
+                        memory_order_relaxed);
+  atomic_store_explicit(&Slot->Sequence, Sequence + 2U, memory_order_release);
+}
+
 static bool ResolveCandidate(int CellX, int CellZ, uint64_t Seed,
                              ColumnCache *Cache, StructureCandidate *Out) {
-  static _Thread_local CandidateMemoEntry SMemo[CANDIDATE_MEMO_SLOTS];
-  const unsigned int HALF_BITS = 32U;
-  uint64_t Key = ((uint64_t)(uint32_t)CellX << HALF_BITS) |
-                 (uint64_t)(uint32_t)CellZ;
+  static _Thread_local CandidateMemoEntry
+      SMemo[CANDIDATE_WINDOW_CELLS * CANDIDATE_WINDOW_CELLS];
+  uint32_t Epoch = atomic_load_explicit(&SCandidateEpoch, memory_order_relaxed);
   CandidateMemoEntry *Entry =
-      &SMemo[SplitMix64(Key ^ Seed) % (uint64_t)CANDIDATE_MEMO_SLOTS];
-  if (!Entry->Valid || Entry->CellX != CellX || Entry->CellZ != CellZ ||
-      Entry->Seed != Seed) {
-    Entry->Placed =
-        ResolveCandidateFresh(CellX, CellZ, Seed, Cache, &Entry->Candidate);
-    Entry->CellX = CellX;
-    Entry->CellZ = CellZ;
-    Entry->Seed = Seed;
-    Entry->Valid = true;
+      &SMemo[WindowSlot(CellX, CellZ, CANDIDATE_WINDOW_CELLS)];
+  if (Entry->Epoch != Epoch || Entry->CellX != CellX ||
+      Entry->CellZ != CellZ || Entry->Seed != Seed) {
+    SharedCandidateSlot *Slot =
+        &SSharedCandidates[WindowSlot(CellX, CellZ, SHARED_WINDOW_CELLS)];
+    bool Placed = false;
+    StructureCandidate Candidate = {0};
+    if (!SharedCandidateLoad(Slot, CellX, CellZ, Seed, Epoch, &Placed,
+                             &Candidate)) {
+      Placed = ResolveCandidateFresh(CellX, CellZ, Seed, Cache, &Candidate);
+      SharedCandidateStore(Slot, CellX, CellZ, Seed, Epoch, Placed,
+                           &Candidate);
+    }
+    *Entry = (CandidateMemoEntry){.CellX = CellX,
+                                  .CellZ = CellZ,
+                                  .Seed = Seed,
+                                  .Epoch = Epoch,
+                                  .Placed = Placed,
+                                  .Candidate = Candidate};
   }
   *Out = Entry->Candidate;
   return Entry->Placed;
