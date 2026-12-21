@@ -155,6 +155,18 @@ python scripts/bench_tiers.py
 
 Results land in `automation_out/bench/` (`report.md`, `summary.json`, and per-run screenshots, state dumps and profiler captures). `--binary`, `--render-distance 8,16,32` and `--tiers default,1,0` adjust the run. `--hidden` or `--monitor <N>` keep the runs off the screen or on another monitor (see below); a hidden window skips the desktop compositor, so its `Present` and frame times run several times higher than a visible window's, and only runs made in the same window mode compare. `Chunk submit` and `World draw` are unaffected.
 
+### Load time of two builds
+
+To see whether a change made world loading faster or slower, one command loads the same places with two builds in alternating pairs and reports the change with its 95 % interval:
+
+```bash
+python scripts/bench_load.py --base path/to/old/MineGame.exe --new build/MineGame.exe --hidden
+```
+
+It loads the spawn, a coral reef and a mountain range (`--poses spawn,reef,mtn`) once with each build per round (`--pairs`, 8 by default) and compares the near load time, the generation and meshing cost per call, and the worker CPU time per load. Before each round it waits until the CPU is under 20 % on two polls 30 s apart; `--busy-process <NAME>` also waits for a program to close, and `--no-idle-wait` turns the wait off. Load times vary by several percent between runs, so a small change needs 20 pairs or more; the same executable given twice shows the noise of the machine.
+
+Results land in a new folder under `automation_out/bench_load/` (`report.md`, `summary.json`, and every run's log, state dump and profiler capture). `--analyse <FOLDER>` recomputes the report without running the game, also after a run stopped with Ctrl+C. A run that crashes or times out is reported, its pair is left out and the exit code is 1.
+
 ### Low-spec simulation
 
 Launch flags constrain the process to approximate weaker hardware in a repeatable, per-run way, and can be combined in any order with the optional `<width> <height>` window size:
