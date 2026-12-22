@@ -40,7 +40,12 @@ bool RendererEnableLodIngest(void);
 // Result of meshing every resident LOD section once, as the LOD renderer will:
 // how many sections and quads per target, the largest section, and anything
 // that would be wrong to draw (vertices outside the section, unknown texture
-// layers, billboards, a section that overflowed its buffers).
+// layers, billboards, a section that overflowed its buffers). The sections
+// are meshed one after another through one reused input, as a LOD mesh job
+// slot is; every level-1 section is also meshed from an input whose biomes
+// were cleared first, and must come out identical, since its blended tint
+// layers are filled on first read and must never carry over from the section
+// the input held before.
 typedef struct {
   bool Enabled;
   int Sections;
@@ -52,6 +57,9 @@ typedef struct {
   int MaxSectionQuads;
   int TruncatedSections;
   int64_t InvalidVertices;
+  // Level-1 sections meshed twice, and those whose two meshes differ.
+  int TintReuseSections;
+  int TintReuseMismatches;
   double Milliseconds;
 } LodMeshCheckStats;
 

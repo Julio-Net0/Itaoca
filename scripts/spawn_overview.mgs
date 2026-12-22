@@ -4,7 +4,8 @@
 #   ./build/MineGame.exe --script scripts/spawn_overview.mgs
 #
 # Writes automation_out/spawn.png, automation_out/spawn_wireframe.png,
-# automation_out/spawn.json, and automation_out/run.log without modifying world/.
+# automation_out/spawn.json, automation_out/lod_check.json, and
+# automation_out/run.log without modifying world/.
 
 # The view is taken 40 blocks above the generator-derived spawn, so it frames
 # the spawn area whatever height the terrain there has.
@@ -24,6 +25,11 @@ state spawn
 wait frames 2
 screenshot spawn_wireframe
 /debug wireframe 0
+
+# After the captures, so no image changes: meshes every resident LOD section
+# and fails the run on any that would be wrong to draw or whose level-1 tints
+# depend on the section meshed before it.
+lod_mesh_check lod_check
 
 quit
 

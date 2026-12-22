@@ -1323,9 +1323,43 @@ static bool LodVertexValid(ChunkVertex Vertex, int LayerCount) {
            Layer < LayerCount;
 }
 
-static void CheckLodSection(VoxelMesher *Mesher, VoxelLodScratch *Scratch,
-                            const LodStore *Store, const LodStoreSlot *Slot,
-                            int LayerCount, LodMeshCheckStats *Out) {
+// What the LOD mesh check meshes with: one input reused for every section, as
+// a LOD mesh job slot is, and a second one the level-1 sections are meshed
+// again from after clearing its biomes.
+typedef struct {
+    VoxelMesher *Mesher;
+    VoxelLodScratch *Scratch;
+    VoxelMesher *FreshMesher;
+    VoxelLodScratch *Fresh;
+} LodMeshCheckWork;
+
+// Whether two meshes of one section hold the same vertices in every target
+// and the same transition walls.
+static bool SameLodMesh(const VoxelMesher *A, const VoxelMesher *B) {
+    if (A->Truncated != B->Truncated || A->LodWallStart != B->LodWallStart) {
+        return false;
+    }
+    for (int Side = 0; Side < RENDER_LOD_WALL_SIDES; Side++) {
+        if (A->LodWallQuads[Side] != B->LodWallQuads[Side]) {
+            return false;
+        }
+    }
+    for (int Target = 0; Target < MESH_TARGET_COUNT; Target++) {
+        const MeshScratch *SetA = &A->Sets[Target];
+        const MeshScratch *SetB = &B->Sets[Target];
+        if (SetA->VCount != SetB->VCount ||
+            memcmp(SetA->Vertices, SetB->Vertices,
+                   sizeof(ChunkVertex) * (size_t)SetA->VCount) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void CheckLodSection(const LodMeshCheckWork *Work, const LodStore *Store,
+                            const LodStoreSlot *Slot, int LayerCount,
+                            LodMeshCheckStats *Out) {
+    VoxelMesher *Mesher = Work->Mesher;
     const LodSection *Around[VOXEL_LOD_AROUND];
     for (int Dx = -1; Dx <= 1; Dx++) {
         for (int Dy = -1; Dy <= 1; Dy++) {
@@ -1336,7 +1370,7 @@ static void CheckLodSection(VoxelMesher *Mesher, VoxelLodScratch *Scratch,
         }
     }
     VoxelLodPlace Place = {.Level = Slot->Level, .X = Slot->X, .Y = Slot->Y, .Z = Slot->Z};
-    VoxelMeshLodSection(Mesher, Scratch, Slot->Section, &Place, Around);
+    VoxelMeshLodSection(Mesher, Work->Scratch, Slot->Section, &Place, Around);
 
     int SectionQuads = 0;
     int64_t *Quads[MESH_TARGET_COUNT] = {&Out->OpaqueQuads, &Out->CutoutQuads,
@@ -1368,6 +1402,17 @@ static void CheckLodSection(VoxelMesher *Mesher, VoxelLodScratch *Scratch,
     if (Mesher->Truncated) {
         Out->TruncatedSections++;
     }
+    // A level-1 section's blended tint layers are filled as its faces read
+    // them; one meshed from cleared biomes shows whether any layer came from
+    // the section the reused input held before.
+    if (Place.Level == 1) {
+        memset(&Work->Fresh->Input.Biomes, 0, sizeof(Work->Fresh->Input.Biomes));
+        VoxelMeshLodSection(Work->FreshMesher, Work->Fresh, Slot->Section, &Place, Around);
+        Out->TintReuseSections++;
+        if (!SameLodMesh(Mesher, Work->FreshMesher)) {
+            Out->TintReuseMismatches++;
+        }
+    }
 }
 
 bool RendererCheckLodMeshes(LodMeshCheckStats *Out) {
@@ -1377,22 +1422,28 @@ bool RendererCheckLodMeshes(LodMeshCheckStats *Out) {
         return true;
     }
     Out->Enabled = true;
-    VoxelMesher *Mesher = (VoxelMesher *)malloc(sizeof(VoxelMesher));
-    VoxelLodScratch *Scratch = (VoxelLodScratch *)malloc(sizeof(VoxelLodScratch));
-    bool Allocated = Mesher != NULL && Scratch != NULL;
+    LodMeshCheckWork Work = {
+        .Mesher = (VoxelMesher *)malloc(sizeof(VoxelMesher)),
+        .Scratch = (VoxelLodScratch *)malloc(sizeof(VoxelLodScratch)),
+        .FreshMesher = (VoxelMesher *)malloc(sizeof(VoxelMesher)),
+        .Fresh = (VoxelLodScratch *)malloc(sizeof(VoxelLodScratch))};
+    bool Allocated = Work.Mesher != NULL && Work.Scratch != NULL &&
+                     Work.FreshMesher != NULL && Work.Fresh != NULL;
     if (Allocated) {
         double Start = OsGetTimeSeconds();
         int LayerCount = GetBlockTextureCount();
         for (int Idx = 0; Idx < Store->Capacity; Idx++) {
             const LodStoreSlot *Slot = &Store->Slots[Idx];
             if (Slot->Level > 0) {
-                CheckLodSection(Mesher, Scratch, Store, Slot, LayerCount, Out);
+                CheckLodSection(&Work, Store, Slot, LayerCount, Out);
             }
         }
         Out->Milliseconds = (OsGetTimeSeconds() - Start) * LOD_CHECK_MS_PER_SECOND;
     }
-    free(Scratch);
-    free(Mesher);
+    free(Work.Fresh);
+    free(Work.FreshMesher);
+    free(Work.Scratch);
+    free(Work.Mesher);
     return Allocated;
 }
 

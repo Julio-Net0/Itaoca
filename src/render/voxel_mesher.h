@@ -62,8 +62,9 @@ typedef struct VoxelMesher {
   MeshScratch Sets[MESH_TARGET_COUNT];
   CullColumns Cull;
   // One biome per interior cell, for LOD sections; NULL for chunks, whose tint
-  // blends the snapshot's biome cells.
-  const struct VoxelLodBiomes *LodBiomes;
+  // blends the snapshot's biome cells. Not const: a level-1 section's blended
+  // tint layers are filled on their first read (see VoxelLodBiomes.BlendDone).
+  struct VoxelLodBiomes *LodBiomes;
   // LOD sections only: voxels between two chunk column planes, where the
   // section is cut against the 1:1 chunks and closes the cut with skirt faces
   // (see BuildLodSkirtPass); 0 emits none.
@@ -122,9 +123,15 @@ typedef struct VoxelLodBiomes {
   bool Blend;
   // With Blend, the blended tint of every corner, as a chunk snapshot's
   // BlendTint: [Source][Corner X][Y][Corner Z], corner 0 one cell before the
-  // section's first cell. VoxelMeshLodInput fills it on the worker.
+  // section's first cell. Faces read only a few of its (Source, Y) layers, so
+  // the mesher fills a layer on the worker when a face first reads it and
+  // marks it in BlendDone; a layer whose bit is clear holds nothing valid, so
+  // nothing but that lookup (LodBlendedTint) may read it.
   Color8 BlendTint[VOXEL_LOD_TINT_SOURCES][VOXEL_LOD_TINT_SPAN][CHUNK_SIZE]
                   [VOXEL_LOD_TINT_SPAN];
+  // The BlendTint layers filled so far, bit Source * CHUNK_SIZE + Y.
+  // VoxelPrepareLodSection clears it with every new set of Cells.
+  uint64_t BlendDone;
   int OriginX;
   int OriginZ;
 } VoxelLodBiomes;
@@ -201,8 +208,9 @@ void VoxelMeshLodSection(VoxelMesher *Mesher, VoxelLodScratch *Scratch,
 // The same in two steps, so the meshing can run on another thread. Preparing
 // reads the sections, so the thread that owns the LOD store does it; Decoded
 // is its workspace. Meshing reads only Input (it changes the grid's margin
-// while meshing the walls and puts it back) and writes only Mesher, so any
-// thread can run it.
+// while meshing the walls and puts it back, and fills the blended tint layers
+// its faces read) and writes only Mesher besides, so any thread can run it,
+// one thread at a time for one Input.
 void VoxelPrepareLodSection(VoxelLodInput *Input, LodVoxel Decoded[LOD_SECTION_VOLUME],
                             const LodSection *Section, const VoxelLodPlace *Place,
                             const LodSection *const Around[VOXEL_LOD_AROUND]);

@@ -1870,7 +1870,9 @@ static void ScriptAddProfilerJson(cJSON *Root) {
 // Writes everything a run can check without looking at pixels. Cheaper to read
 // than a screenshot and unambiguous where a screenshot is a judgement call.
 // Meshes every resident LOD section and writes what came out to Name.json.
-// Fails the run when anything meshed would be wrong to draw.
+// Fails the run when anything meshed would be wrong to draw, or when a level-1
+// section meshed through the reused input differs from its mesh from a fresh
+// one (see LodMeshCheckStats).
 static bool ScriptLodMeshCheck(const char *Name, int Line) {
   ScriptState *State = GetScriptState();
   LodMeshCheckStats Stats;
@@ -1901,6 +1903,8 @@ static bool ScriptLodMeshCheck(const char *Name, int Line) {
   cJSON_AddNumberToObject(Root, "maxSectionQuads", Stats.MaxSectionQuads);
   cJSON_AddNumberToObject(Root, "truncatedSections", Stats.TruncatedSections);
   cJSON_AddNumberToObject(Root, "invalidVertices", (double)Stats.InvalidVertices);
+  cJSON_AddNumberToObject(Root, "tintReuseSections", Stats.TintReuseSections);
+  cJSON_AddNumberToObject(Root, "tintReuseMismatches", Stats.TintReuseMismatches);
   cJSON_AddNumberToObject(Root, "milliseconds", Stats.Milliseconds);
   char *Text = cJSON_Print(Root);
   cJSON_Delete(Root);
@@ -1915,13 +1919,13 @@ static bool ScriptLodMeshCheck(const char *Name, int Line) {
   }
   ScriptLog("      | lod mesh check: %d sections, %lld opaque + %lld translucent "
             "quads, max %d per section, %d truncated, %lld invalid vertices, "
-            "%.1f ms",
+            "%d of %d level-1 sections differ when the input is reused, %.1f ms",
             Stats.Sections, (long long)Stats.OpaqueQuads,
             (long long)Stats.TranslucentQuads, Stats.MaxSectionQuads,
             Stats.TruncatedSections, (long long)Stats.InvalidVertices,
-            Stats.Milliseconds);
+            Stats.TintReuseMismatches, Stats.TintReuseSections, Stats.Milliseconds);
   bool Valid = Stats.TruncatedSections == 0 && Stats.InvalidVertices == 0 &&
-               Stats.CutoutQuads == 0 &&
+               Stats.CutoutQuads == 0 && Stats.TintReuseMismatches == 0 &&
                (!Stats.Enabled || (Stats.Sections > 0 && Stats.OpaqueQuads > 0));
   if (!Valid) {
     ScriptFail(Line, "LOD meshes failed the check");

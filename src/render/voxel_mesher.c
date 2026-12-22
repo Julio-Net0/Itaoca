@@ -10,6 +10,7 @@
 #include "world/chunk.h"
 
 #include <emmintrin.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -624,16 +625,51 @@ static unsigned char LodBiomeAt(const VoxelLodBiomes *Biomes, int X, int Y, int 
     return Biomes->Cells[X + VOXEL_LOD_BIOME_MARGIN][Y][Z + VOXEL_LOD_BIOME_MARGIN];
 }
 
+_Static_assert(VOXEL_LOD_TINT_SOURCES * CHUNK_SIZE <=
+                   (int)(sizeof(((VoxelLodBiomes *)NULL)->BlendDone) * CHAR_BIT),
+               "every blended tint layer has a bit in VoxelLodBiomes.BlendDone");
+
+// The blended corner tints of one Source on layer Y of a level-1 section
+// (VoxelLodBiomes.BlendTint[Source][..][Y][..]): two voxels make a cell, so
+// the cell grid is every other voxel of Cells.
+static void BlendLodTintLayer(VoxelLodBiomes *Biomes, int Source, int Y) {
+    enum { CELL_VOXELS = 2, CELLS = VOXEL_LOD_BIOME_SPAN / CELL_VOXELS };
+    unsigned char Ids[CELLS * CELLS];
+    Color8 Blended[VOXEL_LOD_TINT_SPAN * VOXEL_LOD_TINT_SPAN];
+    for (int Cx = 0; Cx < CELLS; Cx++) {
+        for (int Cz = 0; Cz < CELLS; Cz++) {
+            int Cell = (Cx * CELLS) + Cz;
+            int Vx = Cx * CELL_VOXELS;
+            int Vz = Cz * CELL_VOXELS;
+            Ids[Cell] = Biomes->Cells[Vx][Y][Vz];
+        }
+    }
+    BlendBiomeTints(Ids, CELLS, CELLS, (TintSource)(TINT_GRASS + Source), Blended);
+    for (int Tx = 0; Tx < VOXEL_LOD_TINT_SPAN; Tx++) {
+        for (int Tz = 0; Tz < VOXEL_LOD_TINT_SPAN; Tz++) {
+            Biomes->BlendTint[Source][Tx][Y][Tz] = Blended[(Tx * VOXEL_LOD_TINT_SPAN) + Tz];
+        }
+    }
+}
+
 // A level-1 voxel's biome-blended tint. Biome cells are 4 blocks wide and a
 // level-1 voxel 2, aligned, so a voxel lies inside one cell column and all
 // four of its blocks share the same four surrounding corners; the bilinear
 // blend is separable, so the mean of the four blocks' chunk tints is the blend
 // at their mean weights. A cell's biome is its voxels' (a voxel never
 // straddles two cells), and each corner carries the 5 x 5 cell mean
-// VoxelPrepareLodSection stored, as a chunk's does.
-static Color8 LodBlendedTint(const VoxelLodBiomes *Biomes, int Lx, int Ly, int Lz,
+// BlendLodTintLayer computes from the cells VoxelPrepareLodSection stored, as
+// a chunk's does. Each (Source, Y) layer of corners is computed when a face
+// first reads it: faces read only a few percent of a section's layers.
+static Color8 LodBlendedTint(VoxelLodBiomes *Biomes, int Lx, int Ly, int Lz,
                              TintSource Source) {
     enum { VOXEL_BLOCKS = 2 };
+    int Index = (int)Source - TINT_GRASS;
+    uint64_t Layer = UINT64_C(1) << (unsigned)((Index * CHUNK_SIZE) + Ly);
+    if ((Biomes->BlendDone & Layer) == 0U) {
+        BlendLodTintLayer(Biomes, Index, Ly);
+        Biomes->BlendDone |= Layer;
+    }
     int Wx = Biomes->OriginX + (Lx * VOXEL_BLOCKS);
     int Wz = Biomes->OriginZ + (Lz * VOXEL_BLOCKS);
     int LatX = FloorDivCells(Wx - BIOME_CELL_CENTER, BIOME_CELL_SIZE);
@@ -642,7 +678,6 @@ static Color8 LodBlendedTint(const VoxelLodBiomes *Biomes, int Lx, int Ly, int L
                          VOXEL_LOD_TINT_SPAN - 2);
     int Tz = ClampCorner(LatZ - (FloorDivCells(Biomes->OriginZ, BIOME_CELL_SIZE) - 1),
                          VOXEL_LOD_TINT_SPAN - 2);
-    int Index = (int)Source - TINT_GRASS;
     Color8 T00 = Biomes->BlendTint[Index][Tx][Ly][Tz];
     Color8 T10 = Biomes->BlendTint[Index][Tx + 1][Ly][Tz];
     Color8 T01 = Biomes->BlendTint[Index][Tx][Ly][Tz + 1];
@@ -659,7 +694,7 @@ static Color8 LodBlendedTint(const VoxelLodBiomes *Biomes, int Lx, int Ly, int L
 
 // A LOD voxel's tint, with the same per-block rules a chunk face follows (no
 // tint, a constant one, and white grass bottoms on opaque faces).
-static Color8 LodFaceTint(const VoxelLodBiomes *Biomes, int Lx, int Ly, int Lz,
+static Color8 LodFaceTint(VoxelLodBiomes *Biomes, int Lx, int Ly, int Lz,
                           const BlockType *Def, BlockFace Face, bool Translucent) {
     if (Def->Tint == TINT_NONE) {
         return COLOR_WHITE;
@@ -679,7 +714,7 @@ static Color8 LodFaceTint(const VoxelLodBiomes *Biomes, int Lx, int Ly, int Lz,
 // Fills the mask cell of the face at (U, V) of a slice. Skirt faces stand
 // against solid neighbours, so ambient occlusion would read them fully dark;
 // they take none.
-static void FillFaceCell(const ChunkSnapshot *Snap, const VoxelLodBiomes *LodBiomes,
+static void FillFaceCell(const ChunkSnapshot *Snap, VoxelLodBiomes *LodBiomes,
                          const FaceDir *Fd, int Slice, int U, int V, bool Skirt,
                          FaceMaskData *Cell) {
     int Lpos[3];
@@ -726,7 +761,7 @@ static void FillFaceCell(const ChunkSnapshot *Snap, const VoxelLodBiomes *LodBio
 }
 
 static int BuildSliceMask(const ChunkSnapshot *Snap, const CullColumns *Cols,
-                          const VoxelLodBiomes *LodBiomes, const FaceDir *Fd,
+                          VoxelLodBiomes *LodBiomes, const FaceDir *Fd,
                           int Slice, FaceMaskData Mask[CHUNK_SIZE][CHUNK_SIZE],
                           uint16_t Rows[CHUNK_SIZE]) {
     int FaceCount = 0;
@@ -1141,7 +1176,7 @@ static void FoldSubmerged(ChunkSnapshot *Snap, VoxelMesher *Mesher) {
 // Entry points
 // ---------------------------------------------------------------------------
 
-static void ResetMesher(VoxelMesher *Mesher, const VoxelLodBiomes *LodBiomes) {
+static void ResetMesher(VoxelMesher *Mesher, VoxelLodBiomes *LodBiomes) {
     for (int Target = 0; Target < MESH_TARGET_COUNT; Target++) {
         Mesher->Sets[Target].VCount = 0;
     }
@@ -1266,34 +1301,6 @@ static void FillBiomeMargin(VoxelLodBiomes *Biomes, const LodSection *Neighbour,
                                         : LodBiomeAt(Biomes, A, Y, OwnEdge);
                 }
                 Biomes->Cells[Tx + VOXEL_LOD_BIOME_MARGIN][Y][Tz + VOXEL_LOD_BIOME_MARGIN] = Biome;
-            }
-        }
-    }
-}
-
-// The blended corner tints of a level-1 section (VoxelLodBiomes.BlendTint):
-// two voxels make a cell, so the cell grid is every other voxel of Cells.
-static void BlendLodTints(VoxelLodBiomes *Biomes) {
-    enum { CELL_VOXELS = 2, CELLS = VOXEL_LOD_BIOME_SPAN / CELL_VOXELS };
-    unsigned char Ids[CELLS * CELLS];
-    Color8 Blended[VOXEL_LOD_TINT_SPAN * VOXEL_LOD_TINT_SPAN];
-    for (int Y = 0; Y < CHUNK_SIZE; Y++) {
-        for (int Cx = 0; Cx < CELLS; Cx++) {
-            for (int Cz = 0; Cz < CELLS; Cz++) {
-                int Cell = (Cx * CELLS) + Cz;
-                int Vx = Cx * CELL_VOXELS;
-                int Vz = Cz * CELL_VOXELS;
-                Ids[Cell] = Biomes->Cells[Vx][Y][Vz];
-            }
-        }
-        for (int Source = 0; Source < VOXEL_LOD_TINT_SOURCES; Source++) {
-            BlendBiomeTints(Ids, CELLS, CELLS, (TintSource)(TINT_GRASS + Source),
-                            Blended);
-            for (int Tx = 0; Tx < VOXEL_LOD_TINT_SPAN; Tx++) {
-                for (int Tz = 0; Tz < VOXEL_LOD_TINT_SPAN; Tz++) {
-                    Biomes->BlendTint[Source][Tx][Y][Tz] =
-                        Blended[(Tx * VOXEL_LOD_TINT_SPAN) + Tz];
-                }
             }
         }
     }
@@ -1459,15 +1466,13 @@ void VoxelPrepareLodSection(VoxelLodInput *Input, LodVoxel Decoded[LOD_SECTION_V
     Input->Biomes.Blend = Place->Level == 1;
     Input->Biomes.OriginX = Place->X * SectionBlocks;
     Input->Biomes.OriginZ = Place->Z * SectionBlocks;
+    // New cells: no blended tint layer holds them yet. The meshing fills the
+    // layers its faces read, on the worker (see LodBlendedTint).
+    Input->Biomes.BlendDone = 0;
 }
 
 void VoxelMeshLodInput(VoxelMesher *Mesher, VoxelLodInput *Input,
                        const VoxelLodPlace *Place) {
-    // The blended corner tints are derived here, on the worker, rather than
-    // in VoxelPrepareLodSection on the main thread.
-    if (Input->Biomes.Blend) {
-        BlendLodTints(&Input->Biomes);
-    }
     ResetMesher(Mesher, &Input->Biomes);
     // Up to level 3 a voxel is narrower than a chunk, so the 1:1 columns cut
     // the section every CHUNK_SIZE >> Level voxels. Coarser sections reach the

@@ -847,6 +847,19 @@ def verify_spawn_overview(out_dir: Path, _run_log: str, render_distance: int) ->
         "spawn.json player.position",
     )
 
+    # lod_mesh_check already fails the run on a mismatch; this also makes sure
+    # the check had level-1 sections to compare, so it never passes empty.
+    lod_check = load_json(out_dir / "lod_check.json")
+    require(
+        lod_check["tintReuseSections"] > 0,
+        "lod_check.json: no level-1 LOD section was meshed twice",
+    )
+    require(
+        lod_check["tintReuseMismatches"] == 0,
+        f"lod_check.json: {lod_check['tintReuseMismatches']} level-1 LOD sections "
+        "mesh differently through a reused input",
+    )
+
 
 def verify_loaded(out_dir: Path, _run_log: str, render_distance: int) -> None:
     assert_png(out_dir / "far.png")
