@@ -10,8 +10,9 @@ Every round loads each pose once with each build, and the build that goes first
 alternates between rounds, so drift and warm caches hit both alike. The second
 run of a pair can be several percent slower, so use an even number of pairs. The
 seed is fixed and scripted runs never write the world. Before each round the script
-waits for an idle machine: two polls 30 s apart under 20 % CPU, and none of the
-programs named with --busy-process running.
+waits for an idle machine: five back-to-back 1 s CPU samples all under 20 %, with
+none of the programs named with --busy-process running; a busy sample restarts the
+window, and while busy the machine is sampled every 5 s.
 
 Compare runs made in the same window mode only: a hidden window skips the
 desktop compositor. The mode is recorded in the report.
@@ -79,10 +80,13 @@ SCRIPT_TIMEOUT_EXIT = 3
 SIDES = ("base", "new")
 NEAR_LOAD = re.compile(r"milestone near R<=16 meshed after \d+ frames, ([0-9.]+) ms")
 
+# An idle machine: IDLE_WINDOW_SAMPLES back-to-back samples of CPU_SAMPLE_SECONDS,
+# each under IDLE_CPU_PERCENT. The window has no gaps, so a burst inside it is
+# seen; a busy sample restarts it after a pause of BUSY_PAUSE_SECONDS.
 IDLE_CPU_PERCENT = 20
-IDLE_POLLS = 2
-IDLE_POLL_SECONDS = 30
+IDLE_WINDOW_SAMPLES = 5
 CPU_SAMPLE_SECONDS = 1
+BUSY_PAUSE_SECONDS = 5
 
 BOOTSTRAP_SAMPLES = 10000
 # Two-sided 95 % points of Student's t for 1 to 30 degrees of freedom.
@@ -130,10 +134,9 @@ def cpu_times() -> tuple[int, int] | None:
     return ticks[3] + ticks[4], sum(ticks)
 
 
-def cpu_percent() -> float | None:
-    before = cpu_times()
-    time.sleep(CPU_SAMPLE_SECONDS)
-    after = cpu_times()
+def cpu_percent(before: tuple[int, int] | None,
+                after: tuple[int, int] | None) -> float | None:
+    """Mean CPU load between two cpu_times() readings."""
     if before is None or after is None or after[1] <= before[1]:
         return None
     return 100.0 * (1.0 - (after[0] - before[0]) / (after[1] - before[1]))
@@ -153,24 +156,40 @@ def process_names() -> set[str]:
     return names
 
 
-def wait_idle(busy_processes: list[str]) -> None:
+def wait_idle(busy_processes: list[str], cpu_limit: float = IDLE_CPU_PERCENT,
+              window_samples: int = IDLE_WINDOW_SAMPLES,
+              sample_seconds: float = CPU_SAMPLE_SECONDS,
+              busy_pause_seconds: float = BUSY_PAUSE_SECONDS) -> None:
+    """Returns once window_samples back-to-back CPU samples of sample_seconds were
+    all under cpu_limit percent with none of busy_processes running. Each sample
+    starts where the previous one ended, so the process check of one sample falls
+    inside the next and the window has no gaps. A busy sample restarts the window
+    after busy_pause_seconds without sampling. Prints one line per sample."""
     if cpu_times() is None:
         print("  idle wait skipped: the CPU load cannot be read on this system", flush=True)
         return
-    idle_polls = 0
+    idle_samples = 0
+    before = cpu_times()
     while True:
+        time.sleep(sample_seconds)
+        after = cpu_times()
+        load = cpu_percent(before, after)
+        before = after
         running = process_names() if busy_processes else set()
         busy = [name for name in busy_processes if name.lower() in running]
-        load = cpu_percent()
-        is_idle = not busy and load is not None and load < IDLE_CPU_PERCENT
-        idle_polls = idle_polls + 1 if is_idle else 0
+        is_idle = not busy and load is not None and load < cpu_limit
+        idle_samples = idle_samples + 1 if is_idle else 0
         shown = "unknown" if load is None else f"{load:.0f} %"
         print(f"  {datetime.now():%H:%M:%S} poll: CPU {shown}, "
               + (f"running: {', '.join(busy)}, " if busy else "")
-              + f"idle polls {idle_polls}/{IDLE_POLLS}", flush=True)
-        if idle_polls >= IDLE_POLLS:
+              + f"idle samples {idle_samples}/{window_samples}", flush=True)
+        if idle_samples >= window_samples:
+            print(f"  {datetime.now():%H:%M:%S} idle: {window_samples} samples of "
+                  f"{sample_seconds:g} s in a row under {cpu_limit:g} % CPU", flush=True)
             return
-        time.sleep(IDLE_POLL_SECONDS)
+        if not is_idle:
+            time.sleep(busy_pause_seconds)
+            before = cpu_times()
 
 
 # --- running -----------------------------------------------------------------
