@@ -227,7 +227,7 @@ The entire script is parsed before the window, OpenGL context or worker threads 
 | `inventory pick <n>` | Picks the `n`-th visible catalog entry onto the cursor. |
 | `inventory put <1-9>` | Puts the carried block into that hotbar slot; the edit reaches the player through `PlayerInput` on the next tick. |
 | `screenshot <name>` | Captures the finished frame (UI included) to `<out>/<name>.png`. |
-| `state <name>` | Writes player (including hotbar contents), camera, targeted block, chunk-load counts, inventory state, settled flag and profiler averages to `<out>/<name>.json`. |
+| `state <name>` | Writes player (including hotbar contents), camera, targeted block, chunk-load counts, inventory state, settled flag and profiler statistics to `<out>/<name>.json`: per scope, over the profiler window, `averageUs`, `maxUs`, `onePercentLowUs` and `entries`, the number of times the scope opened (`frame` has no `entries`). |
 | `quit` | Ends the run with exit code `0` (reaching end of file is equivalent). |
 
 Output `<name>` arguments are restricted to `[A-Za-z0-9_-]`. Every executed statement, every chat command response line, and the final run status are recorded in `<out>/run.log`.

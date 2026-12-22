@@ -174,6 +174,10 @@ int ColumnBoundsPrefetch(ColumnBoundsTable *Table, int Budget) {
   return Evaluated;
 }
 
+bool ColumnBoundsPrefetchPending(const ColumnBoundsTable *Table) {
+  return Table->EnsuredValid && !Table->PrefetchDone;
+}
+
 // Mirrors the structure pass's skip test (CubeOutOfReach): a structure anchors
 // on a terrain top, which never lies above its column's BoundHigh, and is
 // stamped up to ReachAbove blocks over the cell above it. Terrain itself is

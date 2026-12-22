@@ -793,7 +793,14 @@ def assert_idle_profiler(state: dict[str, Any], label: str) -> None:
             require(metric in scope_node, f"{label}: scope '{scope}' missing '{metric}'")
             require(scope_node[metric] >= 0, f"{label}: scope '{scope}' has negative '{metric}'")
 
+    # Once the world has settled, no generation, meshing, upload or load work
+    # runs: none of these scopes may open in the window, nor record any time.
     for scope in IDLE_ZERO_SCOPES:
+        entries = profiler[scope].get("entries")
+        require(
+            entries == 0,
+            f"{label}: expected '{scope}.entries' == 0 at rest, got {entries}",
+        )
         avg_us = profiler[scope]["averageUs"]
         require(
             avg_us == 0,

@@ -77,6 +77,9 @@ int ColumnBoundsEnsure(ColumnBoundsTable *Table, int CenterX, int CenterZ,
 // complete.
 int ColumnBoundsPrefetch(ColumnBoundsTable *Table, int Budget);
 
+// True while ColumnBoundsPrefetch still has columns of the ring to visit.
+bool ColumnBoundsPrefetchPending(const ColumnBoundsTable *Table);
+
 // Highest chunk layer that can hold a non-air block of the column: terrain,
 // water up to sea level, flora, or a structure anchored within reach.
 int ColumnBoundsTopLayer(ColumnBoundsTable *Table, int ColumnX, int ColumnZ);

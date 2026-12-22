@@ -1606,21 +1606,30 @@ static bool CreateMissingChunks(World *WorldVal, const LoadVolume *Volume,
 }
 
 void UpdateWorld(World *WorldVal, Vec3 PlayerPos, int RenderDist){
-  PROFILE_BEGIN(UpdateStart);
   RenderDist = ClampRenderDistance(RenderDist);
 
   int PChunkX = (int)__builtin_floorf(PlayerPos.x / CHUNK_SIZE);
   int PChunkY = (int)__builtin_floorf(PlayerPos.y / CHUNK_SIZE);
   int PChunkZ = (int)__builtin_floorf(PlayerPos.z / CHUNK_SIZE);
 
+  bool SameLoad = WorldVal->LastLoadChunkX == PChunkX &&
+                  WorldVal->LastLoadChunkY == PChunkY &&
+                  WorldVal->LastLoadChunkZ == PChunkZ &&
+                  WorldVal->LastLoadRenderDist == RenderDist;
+  // Nothing to do: no scope opens, so a frame at rest records no work at all,
+  // which the regression's at-rest check counts.
+  if (SameLoad && WorldVal->HasLoadedOnce &&
+      !ColumnBoundsPrefetchPending(&WorldVal->ColumnBounds)) {
+    return;
+  }
+
+  PROFILE_BEGIN(UpdateStart);
+
   // Gate: the active-chunk set is a pure function of the player's chunk
   // coordinate and the (clamped) render distance. Skip the recompute when
   // neither changed since the last load. Async generation and meshing run
   // outside this function, so in-flight chunks still complete while stationary.
-  if(WorldVal->LastLoadChunkX == PChunkX &&
-     WorldVal->LastLoadChunkY == PChunkY &&
-     WorldVal->LastLoadChunkZ == PChunkZ &&
-     WorldVal->LastLoadRenderDist == RenderDist){
+  if(SameLoad){
     if (WorldVal->HasLoadedOnce) {
       // Idle frames evaluate ahead the columns the next crossing will add, so
       // the crossing frame does not pay for them.

@@ -92,6 +92,9 @@ typedef struct {
   uint32_t MaxUs;
   uint32_t OnePercentLowUs;
   uint32_t AverageEntries;
+  // Every entry in the window, which AverageEntries floors away when a scope
+  // opens on few of its frames.
+  uint64_t TotalEntries;
 } ProfileStats;
 
 const char *GetProfileScopeName(ProfileScope Scope);

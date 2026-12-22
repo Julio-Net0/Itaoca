@@ -1822,7 +1822,7 @@ static void ScriptAddChunksJson(cJSON *Root, const ScriptContext *Ctx) {
 
 #ifdef MINEGAME_PROFILE
 static void ScriptAddScopeJson(cJSON *Parent, const char *Name,
-                               const ProfileStats *Stats) {
+                               const ProfileStats *Stats, bool HasEntries) {
   cJSON *Node = cJSON_CreateObject();
   if (Node == (cJSON *)0) {
     return;
@@ -1830,6 +1830,9 @@ static void ScriptAddScopeJson(cJSON *Parent, const char *Name,
   cJSON_AddNumberToObject(Node, "averageUs", Stats->AverageUs);
   cJSON_AddNumberToObject(Node, "maxUs", Stats->MaxUs);
   cJSON_AddNumberToObject(Node, "onePercentLowUs", Stats->OnePercentLowUs);
+  if (HasEntries) {
+    cJSON_AddNumberToObject(Node, "entries", (double)Stats->TotalEntries);
+  }
   cJSON_AddItemToObject(Parent, Name, Node);
 }
 
@@ -1844,12 +1847,13 @@ static void ScriptAddProfilerJson(cJSON *Root) {
 
   ProfileStats Frame = {0};
   ProfilerQueryFrame(&Frame);
-  ScriptAddScopeJson(Node, "frame", &Frame);
+  ScriptAddScopeJson(Node, "frame", &Frame, false);
 
   for (int Scope = 0; Scope < PROFILE_SCOPE_COUNT; Scope++) {
     ProfileStats Stats = {0};
     ProfilerQuery((ProfileScope)Scope, &Stats);
-    ScriptAddScopeJson(Node, GetProfileScopeName((ProfileScope)Scope), &Stats);
+    ScriptAddScopeJson(Node, GetProfileScopeName((ProfileScope)Scope), &Stats,
+                       true);
   }
 
   uint64_t SolidSamples = 0;

@@ -359,6 +359,7 @@ void ProfilerQuery(ProfileScope Scope, ProfileStats *Out) {
   Out->MaxUs = 0;
   Out->OnePercentLowUs = 0;
   Out->AverageEntries = 0;
+  Out->TotalEntries = 0;
 
   if (Scope < 0 || Scope >= PROFILE_SCOPE_COUNT) {
     return;
@@ -403,6 +404,7 @@ void ProfilerQuery(ProfileScope Scope, ProfileStats *Out) {
   Out->OnePercentLowUs =
       (TopCount > 0) ? (uint32_t)(SumTop / (uint64_t)TopCount) : 0U;
   Out->AverageEntries = (uint32_t)(SumEntries / (uint64_t)Frames);
+  Out->TotalEntries = SumEntries;
 }
 
 // Same shape as ProfilerQuery but over the whole-frame series, which is not a
@@ -416,6 +418,7 @@ void ProfilerQueryFrame(ProfileStats *Out) {
   Out->MaxUs = 0;
   Out->OnePercentLowUs = 0;
   Out->AverageEntries = 0;
+  Out->TotalEntries = 0;
 
   const ProfilerState *State = GetProfilerState();
   int Frames = State->RecordedFrames;
