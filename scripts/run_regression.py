@@ -847,16 +847,21 @@ def verify_spawn_overview(out_dir: Path, _run_log: str, render_distance: int) ->
         "spawn.json player.position",
     )
 
-    # lod_mesh_check already fails the run on a mismatch; this also makes sure
-    # the check had level-1 sections to compare, so it never passes empty.
+    assert_lod_tint_reuse(out_dir, "spawn_overview")
+
+
+def assert_lod_tint_reuse(out_dir: Path, scenario: str) -> None:
+    """The lod_check.json a scenario's lod_mesh_check wrote. The statement
+    already fails the run on a mismatch; this also makes sure the check had
+    level-1 sections to compare, so it never passes empty."""
     lod_check = load_json(out_dir / "lod_check.json")
     require(
         lod_check["tintReuseSections"] > 0,
-        "lod_check.json: no level-1 LOD section was meshed twice",
+        f"{scenario}: lod_check.json: no level-1 LOD section was meshed twice",
     )
     require(
         lod_check["tintReuseMismatches"] == 0,
-        f"lod_check.json: {lod_check['tintReuseMismatches']} level-1 LOD sections "
+        f"{scenario}: lod_check.json: {lod_check['tintReuseMismatches']} level-1 LOD sections "
         "mesh differently through a reused input",
     )
 
@@ -1785,6 +1790,10 @@ def verify_translucent(out_dir: Path, _run_log: str, render_distance: int) -> No
                 translucent <= ceiling,
                 f"{name}.json: meshVertices.translucent {translucent} exceeds the recorded ceiling {ceiling}",
             )
+
+    # A missing reset of the level-1 tint layers shows in far more sections
+    # at this pose than at spawn (see translucent.mgs).
+    assert_lod_tint_reuse(out_dir, "translucent")
 
 
 DEEP_POSES = (("deep_60", -60.0), ("deep_120", -120.0), ("deep_500", -500.0))

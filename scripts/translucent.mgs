@@ -3,8 +3,9 @@
 #   build/MineGame.exe --script scripts/translucent.mgs --script-timeout 300
 #
 # Writes automation_out/ocean_down.png, ocean_shallow.png, ocean_wireframe.png,
-# glass_water.png and their .json dumps. meshVertices.translucent in the dumps
-# is the number to compare across meshing changes; the screenshots show whether
+# glass_water.png and their .json dumps, then lod_check.json.
+# meshVertices.translucent in the dumps is the number to compare across meshing
+# changes; the screenshots show whether
 # water and glass still blend correctly.
 #
 # (-5608, -2168) lies on the continental shelf about 1k blocks off the spawn
@@ -76,5 +77,13 @@ wait loaded
 wait ticks 80
 screenshot glass_water
 state glass_water
+
+# After the captures, so no image or state dump changes: meshes every resident
+# LOD section (drawing is off, the sections are still kept) and fails the run
+# on any that would be wrong to draw or whose level-1 tints depend on the
+# section meshed before it. At this pose a missing reset of the level-1 tint
+# layers shows in far more sections than at spawn: 333 of 2160 with LOD
+# generation off, against 8 of 1944.
+lod_mesh_check lod_check
 
 quit
