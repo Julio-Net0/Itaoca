@@ -675,6 +675,44 @@ bool WorldgenPreviewWrite(const char *OutDir, const char *Name, int CenterX,
 }
 
 // ---------------------------------------------------------------------------
+// Row threads
+// ---------------------------------------------------------------------------
+
+enum {
+  PREVIEW_MAX_THREADS = 16
+};
+
+// One thread per usable logical processor, at most PREVIEW_MAX_THREADS and at
+// most one per row.
+static int PreviewThreadCount(int Rows) {
+  int Threads = OsGetUsableLogicalProcessors();
+  Threads = (Threads > PREVIEW_MAX_THREADS) ? PREVIEW_MAX_THREADS : Threads;
+  Threads = (Threads > Rows) ? Rows : Threads;
+  return (Threads < 1) ? 1 : Threads;
+}
+
+// Runs Run once per worker, Count workers of WorkerSize bytes each in Workers,
+// each on a thread of its own; a worker whose thread does not start runs on
+// the calling thread instead, so every worker has run when this returns.
+static void PreviewRunThreads(void *Workers, size_t WorkerSize, int Count,
+                              void *(*Run)(void *)) {
+  unsigned char *Base = (unsigned char *)Workers;
+  pthread_t Handles[PREVIEW_MAX_THREADS];
+  bool Started[PREVIEW_MAX_THREADS] = {false};
+  for (int Idx = 0; Idx < Count; Idx++) {
+    Started[Idx] = pthread_create(&Handles[Idx], NULL, Run,
+                                  Base + ((size_t)Idx * WorkerSize)) == 0;
+  }
+  for (int Idx = 0; Idx < Count; Idx++) {
+    if (Started[Idx]) {
+      (void)pthread_join(Handles[Idx], NULL);
+    } else {
+      (void)Run(Base + ((size_t)Idx * WorkerSize));
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Large biome map
 // ---------------------------------------------------------------------------
 
@@ -761,6 +799,30 @@ static void CountTree(BiomeCoverage *Coverage, int X, int Z, uint64_t Seed) {
   if (PrefabIdx >= 0 && PrefabIdx < TREE_TALLY_PREFABS && TreeBiome >= 0 &&
       TreeBiome < BIOME_REGISTRY_SIZE) {
     Coverage->Trees[TreeBiome][PrefabIdx]++;
+  }
+}
+
+// Every field is a count, so the sum of per-thread coverages is the coverage
+// of the whole map whatever the order or the thread count.
+static void MergeCoverage(BiomeCoverage *Into, const BiomeCoverage *From) {
+  for (int Id = 0; Id < BIOME_REGISTRY_SIZE; Id++) {
+    Into->Cells[Id] += From->Cells[Id];
+    Into->LandCells[Id] += From->LandCells[Id];
+    for (int PrefabIdx = 0; PrefabIdx < TREE_TALLY_PREFABS; PrefabIdx++) {
+      Into->Trees[Id][PrefabIdx] += From->Trees[Id][PrefabIdx];
+    }
+  }
+  Into->TotalCells += From->TotalCells;
+  Into->TotalLand += From->TotalLand;
+  Into->OceanCells += From->OceanCells;
+  Into->OceanWet += From->OceanWet;
+  Into->PeakCells += From->PeakCells;
+  Into->PeakHigh += From->PeakHigh;
+  for (int Idx = 0; Idx < SHAPE_MODIFIER_MAX; Idx++) {
+    Into->ModifierPositive[Idx] += From->ModifierPositive[Idx];
+    Into->ModifierFull[Idx] += From->ModifierFull[Idx];
+    Into->ModifierWater[Idx] += From->ModifierWater[Idx];
+    Into->ModifierAgree[Idx] += From->ModifierAgree[Idx];
   }
 }
 
@@ -875,6 +937,39 @@ static bool WriteCoverage(const char *OutDir, const char *Name,
   return Ok;
 }
 
+typedef struct {
+  unsigned char *Pixels;
+  BiomeCoverage *Coverage;
+  int Side;
+  int Step;
+  int OriginX;
+  int OriginZ;
+  uint64_t Seed;
+  int FirstRow;
+  int RowStride;
+} BiomeMapWorker;
+
+// Rows FirstRow, FirstRow + RowStride, ...: every pixel depends only on its own
+// column, and the rows of the workers are disjoint.
+static void *BiomeMapRows(void *Arg) {
+  const BiomeMapWorker *Worker = (const BiomeMapWorker *)Arg;
+  for (int Pz = Worker->FirstRow; Pz < Worker->Side; Pz += Worker->RowStride) {
+    int Z = Worker->OriginZ + (Pz * Worker->Step) + (Worker->Step / 2);
+    for (int Px = 0; Px < Worker->Side; Px++) {
+      int X = Worker->OriginX + (Px * Worker->Step) + (Worker->Step / 2);
+      int Surface = GetPreliminarySurface(BiomeCellCenter(X),
+                                          BiomeCellCenter(Z), Worker->Seed);
+      int BiomeId = SampleBiomeAt(X, Surface, Z, Worker->Seed, NULL);
+      PutPixel(Worker->Pixels, Worker->Side, Px, Pz,
+               BiomePreviewColor(BiomeId));
+      CountCoverage(Worker->Coverage, BiomeId, Surface);
+      CountModifiers(Worker->Coverage, X, Z, BiomeId, Worker->Seed);
+      CountTree(Worker->Coverage, X, Z, Worker->Seed);
+    }
+  }
+  return NULL;
+}
+
 bool WorldgenBiomeMapWrite(const char *OutDir, const char *Name, int CenterX,
                            int CenterZ, int Size, int Step, char *Error,
                            int ErrorSize) {
@@ -889,21 +984,30 @@ bool WorldgenBiomeMapWrite(const char *OutDir, const char *Name, int CenterX,
   int OriginZ = CenterZ - (Size / 2);
   uint64_t Seed = GetWorldSeed();
 
+  int Threads = PreviewThreadCount(Side);
+
   unsigned char *Pixels =
       (unsigned char *)malloc((size_t)Side * (size_t)Side * RGB_CHANNELS);
-  BiomeCoverage *Coverage = (BiomeCoverage *)calloc(1, sizeof(BiomeCoverage));
+  // One coverage per thread, merged in thread order after the join.
+  BiomeCoverage *Coverage =
+      (BiomeCoverage *)calloc((size_t)Threads, sizeof(BiomeCoverage));
   bool Ok = (Pixels != NULL) && (Coverage != NULL);
-  for (int Pz = 0; Ok && Pz < Side; Pz++) {
-    for (int Px = 0; Px < Side; Px++) {
-      int X = OriginX + (Px * Step) + (Step / 2);
-      int Z = OriginZ + (Pz * Step) + (Step / 2);
-      int Surface =
-          GetPreliminarySurface(BiomeCellCenter(X), BiomeCellCenter(Z), Seed);
-      int BiomeId = SampleBiomeAt(X, Surface, Z, Seed, NULL);
-      PutPixel(Pixels, Side, Px, Pz, BiomePreviewColor(BiomeId));
-      CountCoverage(Coverage, BiomeId, Surface);
-      CountModifiers(Coverage, X, Z, BiomeId, Seed);
-      CountTree(Coverage, X, Z, Seed);
+  if (Ok) {
+    BiomeMapWorker Workers[PREVIEW_MAX_THREADS];
+    for (int Idx = 0; Idx < Threads; Idx++) {
+      Workers[Idx] = (BiomeMapWorker){.Pixels = Pixels,
+                                      .Coverage = &Coverage[Idx],
+                                      .Side = Side,
+                                      .Step = Step,
+                                      .OriginX = OriginX,
+                                      .OriginZ = OriginZ,
+                                      .Seed = Seed,
+                                      .FirstRow = Idx,
+                                      .RowStride = Threads};
+    }
+    PreviewRunThreads(Workers, sizeof(Workers[0]), Threads, BiomeMapRows);
+    for (int Idx = 1; Idx < Threads; Idx++) {
+      MergeCoverage(&Coverage[0], &Coverage[Idx]);
     }
   }
   Ok = Ok && WritePng(OutDir, Name, "biomes", Side, Side, Pixels) &&
@@ -921,7 +1025,6 @@ bool WorldgenBiomeMapWrite(const char *OutDir, const char *Name, int CenterX,
 // ---------------------------------------------------------------------------
 
 enum {
-  ATLAS_MAX_THREADS = 16,
   ATLAS_EDGE_NEIGHBORS = 4,
   ATLAS_ALL_NEIGHBORS = 8,
   // Surfaces are binned per block over [-ATLAS_HEIGHT_OFFSET,
@@ -1164,28 +1267,15 @@ static void *AtlasSampleRows(void *Arg) {
 // own column, so the result is independent of the thread count. Returns the
 // summed per-thread seconds.
 static double AtlasSample(AtlasGrid *Grid, int *OutThreads) {
-  int Threads = OsGetUsableLogicalProcessors();
-  Threads = (Threads > ATLAS_MAX_THREADS) ? ATLAS_MAX_THREADS : Threads;
-  Threads = (Threads > Grid->Side) ? Grid->Side : Threads;
-  Threads = (Threads < 1) ? 1 : Threads;
-
-  AtlasWorker Workers[ATLAS_MAX_THREADS];
-  pthread_t Handles[ATLAS_MAX_THREADS];
-  bool Started[ATLAS_MAX_THREADS] = {false};
+  int Threads = PreviewThreadCount(Grid->Side);
+  AtlasWorker Workers[PREVIEW_MAX_THREADS];
   for (int Idx = 0; Idx < Threads; Idx++) {
     Workers[Idx] = (AtlasWorker){
         .Grid = Grid, .FirstRow = Idx, .RowStride = Threads, .Seconds = 0.0};
-    Started[Idx] =
-        pthread_create(&Handles[Idx], NULL, AtlasSampleRows, &Workers[Idx]) == 0;
-    if (!Started[Idx]) {
-      (void)AtlasSampleRows(&Workers[Idx]);
-    }
   }
+  PreviewRunThreads(Workers, sizeof(Workers[0]), Threads, AtlasSampleRows);
   double Seconds = 0.0;
   for (int Idx = 0; Idx < Threads; Idx++) {
-    if (Started[Idx]) {
-      (void)pthread_join(Handles[Idx], NULL);
-    }
     Seconds += Workers[Idx].Seconds;
   }
   *OutThreads = Threads;
