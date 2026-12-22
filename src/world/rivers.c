@@ -24,7 +24,8 @@ enum {
   MAX_VIA_CANDIDATES = 9,
   MIN_POND_CELL = 256,
   POND_RIM_SAMPLES = 16,
-  POND_MEMO_SLOTS = 256,
+  POND_MEMO_SIDE = 16,
+  POND_MEMO_SLOTS = POND_MEMO_SIDE * POND_MEMO_SIDE,
   // A sink is resolved over the cells within sinkReach of it (at most
   // MAX_SINK_REACH), so only sinks that close can route a node.
   MAX_SINK_REACH = 6,
@@ -2043,10 +2044,16 @@ static PondMemoEntry PondFresh(int GridX, int GridZ, uint64_t Seed) {
   return Pond;
 }
 
+// A column reads the 3 x 3 pond cells around it, so the memo indexes a cell
+// by its position in a repeating POND_MEMO_SIDE x POND_MEMO_SIDE window of
+// cells instead of by a hash: cells closer than the window's side never share
+// a slot, while two cells of one neighbourhood that hashed to one slot would
+// evict each other on every column and recompute a pond each time.
 static PondMemoEntry PondAt(int GridX, int GridZ, uint64_t Seed) {
   static _Thread_local PondMemoEntry SMemo[POND_MEMO_SLOTS];
   PondMemoEntry *Entry =
-      &SMemo[SplitMix64(CellKey(GridX, GridZ) ^ Seed ^ POND_SALT) % (uint64_t)POND_MEMO_SLOTS];
+      &SMemo[(((uint32_t)GridZ % (uint32_t)POND_MEMO_SIDE) * (uint32_t)POND_MEMO_SIDE) +
+             ((uint32_t)GridX % (uint32_t)POND_MEMO_SIDE)];
   unsigned Generation = atomic_load_explicit(&SGeneration, memory_order_relaxed);
   if (Entry->Valid && Entry->GridX == GridX && Entry->GridZ == GridZ &&
       Entry->Seed == Seed && Entry->Generation == Generation) {
