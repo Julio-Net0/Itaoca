@@ -10,6 +10,7 @@
 #include "server/worldgen_selftest.h"
 #include "server/server.h"
 #include "world/chunk_worker.h"
+#include "world/world.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -39,6 +40,7 @@ typedef struct {
   bool TestLod;
   bool TestLight;
   bool TestNoise;
+  bool TestLoadVolumes;
   const char *NoiseCdfDesc;
   const char *NoiseCdfOut;
   bool ShowHelp;
@@ -126,6 +128,7 @@ static ServerLaunchOptions ParseServerOptions(int Argc, char **Argv) {
       .TestLod = false,
       .TestLight = false,
       .TestNoise = false,
+      .TestLoadVolumes = false,
       .NoiseCdfDesc = (const char *)0,
       .NoiseCdfOut = (const char *)0,
       .ShowHelp = false,
@@ -166,6 +169,10 @@ static ServerLaunchOptions ParseServerOptions(int Argc, char **Argv) {
     }
     if (strcmp(Arg, "--test-noise") == 0) {
       Options.TestNoise = true;
+      continue;
+    }
+    if (strcmp(Arg, "--test-load-volumes") == 0) {
+      Options.TestLoadVolumes = true;
       continue;
     }
     if (strcmp(Arg, "--noise-cdf") == 0) {
@@ -277,11 +284,29 @@ static ServerLaunchOptions ParseServerOptions(int Argc, char **Argv) {
   // run would start from a different world. Read-only mode neither reads nor
   // writes the save and fixes the seed.
   if (Options.TestProtocol || Options.TestWorldgen || Options.TestLod ||
-      Options.TestLight) {
+      Options.TestLight || Options.TestLoadVolumes) {
     Options.Config.ReadOnly = true;
   }
 
   return Options;
+}
+
+// The load volume check sweeps every render distance and resolves the column
+// bounds out to the largest one, which takes seconds, so it runs here once per
+// regression suite. A world of its own keeps it apart from the chunks the
+// server loaded: its column bounds start cold and no edit raises a column.
+static bool RunLoadVolumeSelfTest(void) {
+  World *WorldVal = (World *)malloc(sizeof(World));
+  if (WorldVal == (World *)0) {
+    LogError("LOAD_VOLUME_TEST: out of memory allocating world (%zu bytes)",
+             sizeof(World));
+    return false;
+  }
+  InitWorld(WorldVal);
+  bool Passed = WorldCheckLoadVolumes(WorldVal);
+  DestroyWorld(WorldVal);
+  free(WorldVal);
+  return Passed;
 }
 
 static void ApplyProcessLimits(const ServerLaunchOptions *Options) {
@@ -327,6 +352,7 @@ static void PrintServerHelp(const char *ProgramName) {
       "  --test-lod                   Run LOD self-test\n"
       "  --test-light                 Run sky light self-test\n"
       "  --test-noise                 Run noise toolkit self-test and bench\n"
+      "  --test-load-volumes          Run chunk load volume self-test\n"
       "  --noise-cdf <desc> <out>     Build a noise CDF quantile table\n",
       Name, MIN_RENDER_DISTANCE, MAX_RENDER_DISTANCE, CHUNK_WORKER_MAX_THREADS,
       MIN_CPU_SLOWDOWN, MAX_CPU_SLOWDOWN,
@@ -396,6 +422,17 @@ int main(int Argc, char **Argv) {
       return EXIT_FAILURE;
     }
     LogInfo("LIGHT_TEST: PASS");
+    return EXIT_SUCCESS;
+  }
+
+  if (Options.TestLoadVolumes) {
+    bool Passed = RunLoadVolumeSelfTest();
+    ServerShutdown(&Server);
+    if (!Passed) {
+      LogError("LOAD_VOLUME_TEST: FAIL");
+      return EXIT_FAILURE;
+    }
+    LogInfo("LOAD_VOLUME_TEST: PASS");
     return EXIT_SUCCESS;
   }
 

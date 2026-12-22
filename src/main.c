@@ -318,7 +318,6 @@ static void CleanupGame(World *WorldVal) {
   ProfilerStopCapture();
   (void)RendererCheckRenderableSet(WorldVal);
   RendererLogVisibilityStats(WorldVal);
-  (void)WorldCheckLoadVolumes(WorldVal);
 #endif
 
   // Sweep and save all modified chunks

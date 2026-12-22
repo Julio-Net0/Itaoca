@@ -2066,6 +2066,25 @@ def run_server_worldgen_scenario(
     return elapsed
 
 
+def run_server_load_volumes_scenario(
+    server_binary: Path,
+    repo_root: Path,
+    out_root: Path,
+    timeout_seconds: int,
+) -> float:
+    """The chunk load volume check, once per suite instead of at every client exit."""
+    elapsed, combined_log = run_server_selftest(
+        server_binary, repo_root, out_root, timeout_seconds,
+        "server_load_volumes", "--test-load-volumes", "LOAD_VOLUME_TEST",
+    )
+    require(
+        f"WORLD: load volumes valid for chunk Y -40..70, R {MIN_RENDER_DISTANCE}..{MAX_RENDER_DISTANCE}"
+        in combined_log,
+        "server_load_volumes: missing 'WORLD: load volumes valid' over the full sweep",
+    )
+    return elapsed
+
+
 def add_window_arguments(parser: argparse.ArgumentParser) -> None:
     """--hidden and --monitor, forwarded to MineGame so a run does not take the
     screen or keyboard focus away from whoever is using the machine."""
@@ -2350,6 +2369,21 @@ def main() -> int:
         print(f"[FAIL] server_worldgen: {exc}", file=sys.stderr)
         return 1
 
+    sys.stdout.write(f"  -> {'server_load_volumes':<16} ({server_binary.name} --test-load-volumes) ... ")
+    sys.stdout.flush()
+    try:
+        volumes_elapsed = run_server_load_volumes_scenario(
+            server_binary=server_binary,
+            repo_root=repo_root,
+            out_root=out_root,
+            timeout_seconds=args.timeout,
+        )
+        print(f"PASS ({volumes_elapsed:.2f}s)")
+    except Exception as exc:  # noqa: BLE001
+        print("FAIL")
+        print(f"[FAIL] server_load_volumes: {exc}", file=sys.stderr)
+        return 1
+
     for name, script_rel, verifier, min_timeout in SCENARIOS:
         sys.stdout.write(f"  -> {name:<16} ({script_rel}) ... ")
         sys.stdout.flush()
@@ -2406,7 +2440,7 @@ def main() -> int:
         print(f"Golden manifest written to {manifest_path}")
 
     total_elapsed = time.monotonic() - total_start
-    print(f"All {len(SCENARIOS) + 3} regression scenarios passed in {total_elapsed:.2f}s.")
+    print(f"All {len(SCENARIOS) + 4} regression scenarios passed in {total_elapsed:.2f}s.")
     return 0
 
 

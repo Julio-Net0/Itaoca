@@ -295,14 +295,14 @@ bool WorldIsUnloadedSky(World *WorldVal, int ChunkX, int ChunkY, int ChunkZ);
 unsigned WorldUnloadedRockFaces(World *WorldVal, int ChunkX, int ChunkY,
                                 int ChunkZ);
 
-#ifdef MINEGAME_PROFILE
 // Sweeps the load volume over chunk Y -40..70 and every render distance and
 // checks the window's invariants (layer budget, the centre and its neighbours
 // present, reach, ordering), the bands' at a few radii (inside the world, no
 // duplicate layer, within the slot pool), and the spec's worked windows. Logs
-// the outcome.
+// the outcome. It resolves the column bounds out to the largest render
+// distance, a few seconds, so it runs as the MineGameServer --test-load-volumes
+// self-test, on a world of its own, and in every build.
 bool WorldCheckLoadVolumes(World *WorldVal);
-#endif
 
 // True when chunk loading around Center has nothing left to do: every position
 // within RenderDist exists, has finished generating, and is not waiting to be

@@ -509,7 +509,6 @@ static const LoadVolume *GetLoadVolume(World *WorldVal, Vec3 Center,
                          RenderDist);
 }
 
-#ifdef MINEGAME_PROFILE
 static bool WindowIsValid(const LoadVolume *Volume, int Vertical) {
   if (Volume->LayerCount > (2 * Vertical) + 1) { return false; }
   int NearSeen = 0;
@@ -635,7 +634,6 @@ bool WorldCheckLoadVolumes(World *WorldVal) {
   }
   return Failures == 0;
 }
-#endif
 
 static void RaiseSavedChunk(void *UserData, int ChunkX, int ChunkY,
                             int ChunkZ) {
