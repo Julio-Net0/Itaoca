@@ -167,6 +167,16 @@ It loads the spawn, a coral reef and a mountain range (`--poses spawn,reef,mtn`)
 
 Results land in a new folder under `automation_out/bench_load/` (`report.md`, `summary.json`, and every run's log, state dump and profiler capture). `--analyse <FOLDER>` recomputes the report without running the game, also after a run stopped with Ctrl+C. A run that crashes or times out is reported, its pair is left out and the exit code is 1.
 
+### Standard gates
+
+Before a change is committed, one command runs the standard checks against a build of the commit it starts from:
+
+```bash
+python scripts/run_gates.py --base path/to/base/build --golden automation_out/golden_c21 --hidden
+```
+
+`--base` and `--new` (default `build`) are build folders holding `MineGame.exe`, `MineGameServer.exe` and `assets/`. It runs the server self-tests of both builds side by side (worldgen and LOD at three seeds, sky light, noise, protocol and load volumes) and requires the same exit codes and the same logs once timing values are masked; at the same time it runs `clang-tidy` on the C files changed against `HEAD` (`--since <ref>` or `--files` to choose), including the `.c` files that include a changed header, and fails on any warning. Then, after one idle machine wait, it runs the golden suite at R8 and R16 against `--golden` and the plain suite at R16, one after another. Every step runs even after a failure (`--fail-fast` stops early, `--steps` runs a subset), and the summary lists each step's status, its time and the log of each failure. Self-test failures that also fail on `master` are listed by name, seed and message in `KNOWN_FAILURES` and show as `KNOWN FAIL`; the command fails if one changes its message, starts passing, or fails differently on the two builds. Logs land in a new folder under the system temp folder (`--out-root` to choose). The exit code is 0 when every step passed and 1 otherwise.
+
 ### Low-spec simulation
 
 Launch flags constrain the process to approximate weaker hardware in a repeatable, per-run way, and can be combined in any order with the optional `<width> <height>` window size:
