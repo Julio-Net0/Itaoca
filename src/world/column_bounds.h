@@ -70,12 +70,13 @@ void ColumnBoundsInit(ColumnBoundsTable *Table);
 int ColumnBoundsEnsure(ColumnBoundsTable *Table, int CenterX, int CenterZ,
                        int Radius, uint64_t Seed);
 
-// Evaluates up to Budget columns that the next ColumnBoundsEnsure would add if
-// the centre moved by one column on each axis (diagonals included), so a
-// crossing finds them held. Spread over idle frames: returns how many it
-// evaluated, and 0 at no cost once the ring around the last ensured disc is
-// complete.
-int ColumnBoundsPrefetch(ColumnBoundsTable *Table, int Budget);
+// Evaluates the columns that the next ColumnBoundsEnsure would add if the
+// centre moved by one column on each axis (diagonals included), so a crossing
+// finds them held, until BudgetMicros microseconds of wall time have passed,
+// and always at least one column. Spread over idle frames: returns how many
+// it evaluated, and 0 at no cost once the ring around the last ensured disc
+// is complete.
+int ColumnBoundsPrefetch(ColumnBoundsTable *Table, int BudgetMicros);
 
 // True while ColumnBoundsPrefetch still has columns of the ring to visit.
 bool ColumnBoundsPrefetchPending(const ColumnBoundsTable *Table);

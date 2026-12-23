@@ -3,6 +3,7 @@
 #include "world/chunk.h"
 #include "world/feature.h"
 #include "world/worldgen_column_cache.h"
+#include "platform/os_time.h"
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -143,7 +144,7 @@ static bool ColumnNextToDisc(int Dx, int Dz, int SpanSq) {
 // only COLUMN_BOUNDS_SIDE apart, so while the ring's diameter stays below that
 // it never takes the slot of a disc column; a structure reach wide enough to
 // break that just goes without the prefetch.
-int ColumnBoundsPrefetch(ColumnBoundsTable *Table, int Budget) {
+int ColumnBoundsPrefetch(ColumnBoundsTable *Table, int BudgetMicros) {
   if (!Table->EnsuredValid || Table->PrefetchDone) {
     return 0;
   }
@@ -156,9 +157,13 @@ int ColumnBoundsPrefetch(ColumnBoundsTable *Table, int Budget) {
   }
   int Side = (2 * Outer) + 1;
   int Total = Side * Side;
+  const double SECONDS_PER_MICRO = 1e-6;
+  double Deadline = OsGetTimeSeconds() + (BudgetMicros * SECONDS_PER_MICRO);
   int Evaluated = 0;
-  // Row by row, as ColumnBoundsEnsure walks, for the shape memo.
-  while (Table->PrefetchCursor < Total && Evaluated < Budget) {
+  // Row by row, as ColumnBoundsEnsure walks, for the shape memo. The clock is
+  // read after each evaluated column, which costs tens of microseconds against
+  // well under one for the read.
+  while (Table->PrefetchCursor < Total) {
     int Idx = Table->PrefetchCursor++;
     int Dx = (Idx / Side) - Outer;
     int Dz = (Idx % Side) - Outer;
@@ -168,7 +173,12 @@ int ColumnBoundsPrefetch(ColumnBoundsTable *Table, int Budget) {
     bool Computed = false;
     (void)Resolve(Table, Table->EnsuredX + Dx, Table->EnsuredZ + Dz,
                   &Computed);
-    Evaluated += Computed ? 1 : 0;
+    if (Computed) {
+      Evaluated++;
+      if (OsGetTimeSeconds() >= Deadline) {
+        break;
+      }
+    }
   }
   Table->PrefetchDone = Table->PrefetchCursor >= Total;
   return Evaluated;

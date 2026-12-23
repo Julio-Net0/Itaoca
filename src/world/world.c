@@ -49,8 +49,12 @@ enum {
   // surfaces: every neighbour, diagonals included (sqrt(2) away), of a column
   // within the cylinder lies within this margin.
   NEAR_PRIORITY_MARGIN = 2,
-  // Column bounds evaluated ahead per idle frame (about 8 us each).
-  BOUNDS_PREFETCH_BUDGET = 32
+  // Microseconds an idle frame spends evaluating column bounds ahead, at least
+  // one column: a column costs about 30 to 60 us, so 15 to 30 columns a frame,
+  // which completes the ring around a new disc within about 15 frames at R32
+  // and keeps ahead of a chunk crossing every 8 frames, or every 13 frames on
+  // a machine three times slower.
+  BOUNDS_PREFETCH_US = 1000
 };
 
 _Static_assert(((2 * NEAR_LOAD_RADIUS) + 1) * ((2 * NEAR_LOAD_RADIUS) + 1) *
@@ -1632,7 +1636,7 @@ void UpdateWorld(World *WorldVal, Vec3 PlayerPos, int RenderDist){
       // Idle frames evaluate ahead the columns the next crossing will add, so
       // the crossing frame does not pay for them.
       PROFILE_BEGIN(PrefetchStart);
-      (void)ColumnBoundsPrefetch(&WorldVal->ColumnBounds, BOUNDS_PREFETCH_BUDGET);
+      (void)ColumnBoundsPrefetch(&WorldVal->ColumnBounds, BOUNDS_PREFETCH_US);
       PROFILE_END(PrefetchStart, PROFILE_COLUMN_BOUNDS);
       PROFILE_END(UpdateStart, PROFILE_WORLD_UPDATE);
       return;
@@ -1647,7 +1651,7 @@ void UpdateWorld(World *WorldVal, Vec3 PlayerPos, int RenderDist){
       SkyLightEndEvictions(WorldVal);
       WorldVal->HasLoadedOnce = !StillDeferred;
       PROFILE_BEGIN(PrefetchStart);
-      (void)ColumnBoundsPrefetch(&WorldVal->ColumnBounds, BOUNDS_PREFETCH_BUDGET);
+      (void)ColumnBoundsPrefetch(&WorldVal->ColumnBounds, BOUNDS_PREFETCH_US);
       PROFILE_END(PrefetchStart, PROFILE_COLUMN_BOUNDS);
       PROFILE_END(UpdateStart, PROFILE_WORLD_UPDATE);
       return;
