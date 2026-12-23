@@ -1077,9 +1077,15 @@ ColumnShape EvaluateColumnShapeUnmodified(int LatticeX, int LatticeZ,
 // Per-thread memo of recent lattice columns. Neighbouring chunk columns share
 // their edge lattice corners, and the structure pass probes the same columns
 // repeatedly; the function is pure, so a hit returns exactly what a fresh
-// evaluation would.
+// evaluation would. Indexed by the lattice position in an odd-sided window
+// rather than by a hash: a far LOD job reads its columns at a power-of-two
+// step, which the odd sides spread over every slot, and a level-3 job reads
+// about 37 positions per axis, which the window holds without two of them
+// sharing a slot.
 enum {
-  SHAPE_MEMO_SLOTS = 512
+  SHAPE_MEMO_SIDE_X = 41,
+  SHAPE_MEMO_SIDE_Z = 43,
+  SHAPE_MEMO_SLOTS = SHAPE_MEMO_SIDE_X * SHAPE_MEMO_SIDE_Z
 };
 
 typedef struct {
@@ -1095,11 +1101,8 @@ static ColumnShape EvaluateColumnShapeFresh(int LatticeX, int LatticeZ,
 
 ColumnShape EvaluateColumnShape(int LatticeX, int LatticeZ, uint64_t Seed) {
   static _Thread_local ShapeMemoEntry SMemo[SHAPE_MEMO_SLOTS];
-  const unsigned int HALF_BITS = 32U;
-  uint64_t Key = ((uint64_t)(uint32_t)LatticeX << HALF_BITS) |
-                 (uint64_t)(uint32_t)LatticeZ;
-  ShapeMemoEntry *Entry =
-      &SMemo[SplitMix64(Key ^ Seed) % (uint64_t)SHAPE_MEMO_SLOTS];
+  ShapeMemoEntry *Entry = &SMemo[OddWindowSlot(
+      LatticeX, LatticeZ, SHAPE_MEMO_SIDE_X, SHAPE_MEMO_SIDE_Z)];
   if (Entry->Valid && Entry->X == LatticeX && Entry->Z == LatticeZ &&
       Entry->Seed == Seed) {
     return Entry->Shape;

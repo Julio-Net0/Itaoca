@@ -302,7 +302,10 @@ static float WeightAt(const ShapeModifier *Modifier, int X, int Z, float Base,
 
 // Every modifier's weight at one weight-lattice point, from that point's own
 // unmodified shape and climate. Memoized per thread: each point serves the 16
-// lattice columns around it.
+// lattice columns around it. Indexed by the point's position in an odd-sided
+// window rather than by a hash: a far LOD job reads its points at a
+// power-of-two step, which the odd sides spread over every slot, and a
+// level-3 job reads about 11 points per axis, well inside the window.
 typedef struct {
   int X;
   int Z;
@@ -312,15 +315,15 @@ typedef struct {
 } WeightMemoEntry;
 
 enum {
-  WEIGHT_MEMO_SLOTS = 256
+  WEIGHT_MEMO_SIDE_X = 15,
+  WEIGHT_MEMO_SIDE_Z = 17,
+  WEIGHT_MEMO_SLOTS = WEIGHT_MEMO_SIDE_X * WEIGHT_MEMO_SIDE_Z
 };
 
 static const float *PointWeights(int X, int Z, uint64_t Seed) {
   static _Thread_local WeightMemoEntry SMemo[WEIGHT_MEMO_SLOTS];
-  const unsigned int HALF_BITS = 32U;
-  uint64_t Key = ((uint64_t)(uint32_t)X << HALF_BITS) | (uint64_t)(uint32_t)Z;
   WeightMemoEntry *Entry =
-      &SMemo[SplitMix64(Key ^ Seed) % (uint64_t)WEIGHT_MEMO_SLOTS];
+      &SMemo[OddWindowSlot(X, Z, WEIGHT_MEMO_SIDE_X, WEIGHT_MEMO_SIDE_Z)];
   if (Entry->Valid && Entry->X == X && Entry->Z == Z && Entry->Seed == Seed) {
     return Entry->Weights;
   }

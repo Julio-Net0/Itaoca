@@ -52,7 +52,10 @@ enum {
   MAX_ROUTE_MIDS = (1 << MAX_ROUTE_LEVELS) - 1,
   MAX_ROUTE_CONTROLS = MAX_ROUTE_MIDS + 2,
   MAX_CURVE_POINTS = MAX_ROUTE_CONTROLS << MAX_ROUTE_SMOOTHING,
-  COLUMN_MEMO_SLOTS = 1024,
+  // See ColumnMemo.
+  COLUMN_MEMO_SIDE_X = 41,
+  COLUMN_MEMO_SIDE_Z = 43,
+  COLUMN_MEMO_SLOTS = COLUMN_MEMO_SIDE_X * COLUMN_MEMO_SIDE_Z,
   // Nodes one level walk holds before it recurses for the rest of the path.
   WATER_WALK_CHUNK = 256,
   ACCUMULATION_LIMIT = 4096,
@@ -2225,13 +2228,17 @@ typedef struct {
   RiverColumn Column;
 } ColumnMemoEntry;
 
-// The column's memo entry, valid or to be filled.
+// The column's memo entry, valid or to be filled. Indexed by the lattice
+// position in an odd-sided window rather than by a hash: a far LOD job reads
+// its columns at a power-of-two step, which the odd sides spread over every
+// slot, and a level-3 job reads about 37 positions per axis, which the
+// window holds without two of them sharing a slot; with a hash, positions of
+// one job that shared a slot evicted each other on every read.
 static ColumnMemoEntry *ColumnMemo(int LatticeX, int LatticeZ, uint64_t Seed,
                                    unsigned *OutGeneration, bool *OutHit) {
   static _Thread_local ColumnMemoEntry SMemo[COLUMN_MEMO_SLOTS];
-  ColumnMemoEntry *Entry =
-      &SMemo[SplitMix64(CellKey(LatticeX, LatticeZ) ^ Seed) %
-             (uint64_t)COLUMN_MEMO_SLOTS];
+  ColumnMemoEntry *Entry = &SMemo[OddWindowSlot(
+      LatticeX, LatticeZ, COLUMN_MEMO_SIDE_X, COLUMN_MEMO_SIDE_Z)];
   *OutGeneration = atomic_load_explicit(&SGeneration, memory_order_relaxed);
   *OutHit = Entry->Valid && Entry->X == LatticeX && Entry->Z == LatticeZ &&
             Entry->Seed == Seed && Entry->Generation == *OutGeneration;

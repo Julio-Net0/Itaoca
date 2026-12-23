@@ -1,6 +1,7 @@
 #ifndef CORE_HASH_H
 #define CORE_HASH_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 // SplitMix64: one multiply-xor-shift round per stage, enough to turn adjacent
@@ -19,6 +20,24 @@ static inline uint64_t SplitMix64(uint64_t Value) {
   Value = (Value ^ (Value >> SHIFT_A)) * MIX_A;
   Value = (Value ^ (Value >> SHIFT_B)) * MIX_B;
   return Value ^ (Value >> SHIFT_C);
+}
+
+// Slot of grid position (X, Z) in a repeating SideX x SideZ window, for a
+// direct-mapped memo whose callers read a neighbourhood of nearby positions:
+// two positions share a slot only when both offsets are multiples of the
+// sides. With both sides odd, positions read at any power-of-two step still
+// spread over every slot, where a power-of-two side would fold them onto a
+// fraction of it. Negative positions wrap like positive ones (floor modulo).
+static inline size_t OddWindowSlot(int X, int Z, int SideX, int SideZ) {
+  int WrapX = X % SideX;
+  int WrapZ = Z % SideZ;
+  if (WrapX < 0) {
+    WrapX += SideX;
+  }
+  if (WrapZ < 0) {
+    WrapZ += SideZ;
+  }
+  return ((size_t)WrapX * (size_t)SideZ) + (size_t)WrapZ;
 }
 
 #endif
