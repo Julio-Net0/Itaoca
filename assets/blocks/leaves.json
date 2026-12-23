@@ -7,5 +7,6 @@
   "texBottom": "oak_leaves",
   "texSide": "oak_leaves",
   "tint": "foliage",
-  "isTransparent": true
+  "isTransparent": true,
+  "ambientOcclusion": false
 }

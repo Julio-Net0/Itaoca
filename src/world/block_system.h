@@ -81,6 +81,10 @@ typedef struct {
   // culls faces and carries sky light as water does and stays when the block
   // is broken.
   bool IsSubmerged;
+  // From the optional "ambientOcclusion", default true: false gives the
+  // block's own faces no ambient occlusion, as for leaves, so neighbouring
+  // faces of it merge. The block still occludes the faces of others.
+  bool AmbientOcclusion;
   int FluidId;
 
   // The names go last: the mesher reads every field above for each face, and

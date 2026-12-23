@@ -7,5 +7,6 @@
   "texBottom": "spruce_leaves",
   "texSide": "spruce_leaves",
   "tint": "#619961",
-  "isTransparent": true
+  "isTransparent": true,
+  "ambientOcclusion": false
 }

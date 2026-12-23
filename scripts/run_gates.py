@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Standard gates of a change, in one command and one summary.
 
-    python scripts/run_gates.py --base old/build --golden automation_out/golden_c21 --hidden
+    python scripts/run_gates.py --base old/build --golden automation_out/golden_c22 --hidden
     python scripts/run_gates.py --base old/build --new build --golden G --since master --hidden
     python scripts/run_gates.py --base old/build --golden G --files src/world/world.c --steps tidy
 

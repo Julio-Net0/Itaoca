@@ -6,5 +6,6 @@
   "texTop": "cherry_leaves",
   "texBottom": "cherry_leaves",
   "texSide": "cherry_leaves",
-  "isTransparent": true
+  "isTransparent": true,
+  "ambientOcclusion": false
 }

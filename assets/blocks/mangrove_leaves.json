@@ -7,5 +7,6 @@
   "texBottom": "mangrove_leaves",
   "texSide": "mangrove_leaves",
   "tint": "foliage",
-  "isTransparent": true
+  "isTransparent": true,
+  "ambientOcclusion": false
 }

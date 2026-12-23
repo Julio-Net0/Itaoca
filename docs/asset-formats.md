@@ -471,6 +471,10 @@ A `render: "cross"` block is forced **non-solid** and **non-occluding**: it neve
 
 `"submerged": true` makes the block's cell also hold water (the `Water` block; without one loaded the key is dropped with an error). The mesher, the sky light and the far LOD treat the cell as that water, so water faces against it cull as against water and the plant's cross is drawn inside it; breaking the block leaves the water, and the block can only be placed into water. Corals and coral fans use it.
 
+### Blocks without ambient occlusion
+
+`"ambientOcclusion": false` (default `true`) draws the block's own faces with no ambient occlusion and no corner flip, so neighbouring faces of the block merge into larger quads instead of breaking up wherever their corner shading differs. The block still darkens the faces of blocks next to it. Every leaves block sets it: a crown exposes most of its leaf faces to air, and without it nine in ten of them stay single-block quads. It applies to chunk meshes and far LOD sections alike.
+
 ## Debugging
 
 `/biome` reports the resolved biome at the player's position along with every climate axis that produced it (`T H V Elev Coast M Water D`). It is the intended way to tune ranges: read the real values at a spot, then set ranges that actually contain them.

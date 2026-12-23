@@ -147,6 +147,7 @@ void InitBlockRegistry(void) {
     BlockRegistry[Idx].IsSolid = true;
     BlockRegistry[Idx].SideCap = false;
     BlockRegistry[Idx].IsSubmerged = false;
+    BlockRegistry[Idx].AmbientOcclusion = true;
     BlockRegistry[Idx].FluidId = BLOCK_ID_AIR;
   }
 
@@ -454,6 +455,10 @@ bool ParseBlockFile(const char *FilePath) {
 
   cJSON *SubmergedItem = cJSON_GetObjectItemCaseSensitive(Json, "submerged");
   Block->IsSubmerged = (cJSON_IsTrue(SubmergedItem) != 0);
+
+  cJSON *AmbientOcclusionItem =
+      cJSON_GetObjectItemCaseSensitive(Json, "ambientOcclusion");
+  Block->AmbientOcclusion = (cJSON_IsFalse(AmbientOcclusionItem) == 0);
 
   // No per-block line: with hundreds of definitions, writing one line each to
   // a visible Windows console costs about a second of startup. The loader logs

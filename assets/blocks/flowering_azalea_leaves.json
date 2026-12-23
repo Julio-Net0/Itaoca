@@ -6,5 +6,6 @@
   "texTop": "flowering_azalea_leaves",
   "texBottom": "flowering_azalea_leaves",
   "texSide": "flowering_azalea_leaves",
-  "isTransparent": true
+  "isTransparent": true,
+  "ambientOcclusion": false
 }

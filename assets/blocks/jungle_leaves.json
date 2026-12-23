@@ -7,5 +7,6 @@
   "texBottom": "jungle_leaves",
   "texSide": "jungle_leaves",
   "tint": "foliage",
-  "isTransparent": true
+  "isTransparent": true,
+  "ambientOcclusion": false
 }

@@ -7,5 +7,6 @@
   "texBottom": "acacia_leaves",
   "texSide": "acacia_leaves",
   "tint": "foliage",
-  "isTransparent": true
+  "isTransparent": true,
+  "ambientOcclusion": false
 }

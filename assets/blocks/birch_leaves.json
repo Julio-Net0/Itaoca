@@ -7,5 +7,6 @@
   "texBottom": "birch_leaves",
   "texSide": "birch_leaves",
   "tint": "#80A755",
-  "isTransparent": true
+  "isTransparent": true,
+  "ambientOcclusion": false
 }

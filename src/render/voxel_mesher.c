@@ -713,7 +713,7 @@ static Color8 LodFaceTint(VoxelLodBiomes *Biomes, int Lx, int Ly, int Lz,
 
 // Fills the mask cell of the face at (U, V) of a slice. Skirt faces stand
 // against solid neighbours, so ambient occlusion would read them fully dark;
-// they take none.
+// they take none, and neither do faces of a block without ambient occlusion.
 static void FillFaceCell(const ChunkSnapshot *Snap, VoxelLodBiomes *LodBiomes,
                          const FaceDir *Fd, int Slice, int U, int V, bool Skirt,
                          FaceMaskData *Cell) {
@@ -735,7 +735,7 @@ static void FillFaceCell(const ChunkSnapshot *Snap, VoxelLodBiomes *LodBiomes,
                   Lx < CHUNK_SIZE && Ly < CHUNK_SIZE && Lz < CHUNK_SIZE)
                      ? LodBiomes->WaterDrop[Lx][Ly][Lz]
                      : 0U;
-    if (Skirt) {
+    if (Skirt || !Def->AmbientOcclusion) {
         for (int Corner = 0; Corner < VERTICES_PER_FACE; Corner++) {
             Cell->Ao[Corner] = 0;
         }

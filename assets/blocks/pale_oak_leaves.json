@@ -6,5 +6,6 @@
   "texTop": "pale_oak_leaves",
   "texBottom": "pale_oak_leaves",
   "texSide": "pale_oak_leaves",
-  "isTransparent": true
+  "isTransparent": true,
+  "ambientOcclusion": false
 }

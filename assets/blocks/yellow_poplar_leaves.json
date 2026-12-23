@@ -6,5 +6,6 @@
   "texTop": "yellow_poplar_leaves",
   "texBottom": "yellow_poplar_leaves",
   "texSide": "yellow_poplar_leaves",
-  "isTransparent": true
+  "isTransparent": true,
+  "ambientOcclusion": false
 }
