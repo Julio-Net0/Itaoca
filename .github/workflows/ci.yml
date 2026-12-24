@@ -48,12 +48,14 @@ jobs:
       # Keyed on CMakeLists.txt, which is where the GLFW revision is declared.
       # The prefix restore-key keeps the cache useful when only the source list
       # changes; FetchContent re-clones by itself if the pinned tag differs.
+      # The project name is part of the key because the cached CMake files store the
+      # absolute checkout path, which contains the repository name.
       - name: Cache fetched dependencies
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-linux-${{ hashFiles('CMakeLists.txt') }}
-          restore-keys: deps-linux-
+          key: deps-itaoca-linux-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: deps-itaoca-linux-
 
       - name: Configure
         run: >
@@ -114,8 +116,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-lint-${{ hashFiles('CMakeLists.txt') }}
-          restore-keys: deps-lint-
+          key: deps-itaoca-lint-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: deps-itaoca-lint-
 
       # Configure alone emits compile_commands.json and populates the GLFW
       # headers the analysis needs; no compilation step is required.
@@ -181,8 +183,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-windows-${{ hashFiles('CMakeLists.txt') }}
-          restore-keys: deps-windows-
+          key: deps-itaoca-windows-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: deps-itaoca-windows-
 
       # -static is what makes the archive self-contained: MinGW otherwise links
       # libwinpthread and libgcc as DLLs, which a player's machine will not have.
