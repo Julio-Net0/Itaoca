@@ -806,12 +806,19 @@ static bool LightUniformColumns(SkyLightEngine *Engine, Chunk *ChunkVal,
 static void LightColumns(SkyLightEngine *Engine, Chunk *ChunkVal, int Slot,
                          const Chunk *Above, bool SkyAbove) {
   bool EvenTop = Above == (const Chunk *)0 || Above->SkyLight == (uint8_t *)0;
+  // With an even top, the light every column takes in from above.
+  unsigned EvenIn = SkyAbove ? (unsigned)SKY_LIGHT_FULL : 0U;
+  if (Above != (const Chunk *)0) {
+    EvenIn = Above->UniformSkyLight;
+  }
   if (ChunkVal->IsUniform && EvenTop) {
-    unsigned In = SkyAbove ? (unsigned)SKY_LIGHT_FULL : 0U;
-    if (Above != (const Chunk *)0) {
-      In = Above->UniformSkyLight;
-    }
-    (void)LightUniformColumns(Engine, ChunkVal, In);
+    (void)LightUniformColumns(Engine, ChunkVal, EvenIn);
+    return;
+  }
+  // No column takes in any light: the pass below would leave every cell at 0
+  // and queue no seed, so its fill of 0 is all it would do, without the decode.
+  if (EvenTop && EvenIn == 0U) {
+    ChunkFillSkyLight(ChunkVal, 0);
     return;
   }
   uint8_t Values[CELL_COUNT];
