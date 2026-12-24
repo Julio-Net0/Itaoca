@@ -50,6 +50,21 @@ void EnqueueChunkGenerations(Chunk *const *Chunks, int Count);
 // the caller must then rediscover them by walking every slot.
 int DrainChunkCompletions(Chunk **Out, int Capacity, bool *OutOverflowed);
 
+// One item of a ChunkWorkerParallelFor batch. Runs on any worker or on the
+// calling thread, so it may touch only what no other item of the batch
+// touches, and must not call ChunkWorkerParallelFor itself.
+typedef void (*ChunkWorkerItemFn)(void *Ctx, int Index);
+
+// Runs Item(Ctx, Index) once for every Index in [0, Count) on the idle workers
+// and the calling thread, which takes items too, and returns once every item
+// has finished and no worker is still inside the batch. A worker joins when it
+// next looks for work, before any queued job, so one busy with a long job
+// joins late or not at all and the caller does the rest. Runs every item on
+// the calling thread when there are no workers, when called from a worker, or
+// while another batch is running. Never call it concurrently with
+// CloseChunkWorker.
+void ChunkWorkerParallelFor(ChunkWorkerItemFn Item, void *Ctx, int Count);
+
 // The job id comes from the renderer, which owns the snapshot the job carries.
 // Returns false when the queue is full, leaving the caller to retry later.
 bool EnqueueChunkMeshJob(int JobId);

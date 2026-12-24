@@ -4,7 +4,9 @@
 #include "world/feature.h"
 #include "world/worldgen_column_cache.h"
 #include "platform/os_time.h"
+#include "world/chunk_worker.h"
 #include <math.h>
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +15,15 @@ enum {
   REACH_KEY_SHIFT = 16U,
   RAISED_TOPS_INITIAL_CAPACITY = 256,
   // Grown at half full, which keeps probe runs short.
-  RAISED_TOPS_LOAD_DIVISOR = 2
+  RAISED_TOPS_LOAD_DIVISOR = 2,
+  // Any other pass than a chunk crossing (a teleport, the first pass) that
+  // lacks at least this many columns shares them with the workers. A crossing
+  // adds one disc edge, mostly prefetched, and always runs on the caller, so
+  // it pays no count of what is missing.
+  PARALLEL_MIN_COLUMNS = 64,
+  // Columns per side of one parallel item. A square keeps the lattice corners
+  // its columns share inside one worker's shape memo.
+  PARALLEL_TILE = 8
 };
 
 static int FloorDivInt(int Value, int Divisor) {
@@ -40,19 +50,18 @@ static ColumnBoundsEntry *SlotFor(ColumnBoundsTable *Table, int ColumnX,
   return &Table->Entries[Index];
 }
 
-// Returns the column's entry, evaluating it when the slot holds another
-// column or nothing. Reports whether it had to evaluate.
-static ColumnBoundsEntry *Resolve(ColumnBoundsTable *Table, int ColumnX,
-                                  int ColumnZ, bool *OutComputed) {
-  ColumnBoundsEntry *Entry = SlotFor(Table, ColumnX, ColumnZ);
-  if (Entry->Valid && Entry->ColumnX == ColumnX && Entry->ColumnZ == ColumnZ) {
-    *OutComputed = false;
-    return Entry;
-  }
+static bool SlotHolds(const ColumnBoundsEntry *Entry, int ColumnX,
+                      int ColumnZ) {
+  return Entry->Valid && Entry->ColumnX == ColumnX && Entry->ColumnZ == ColumnZ;
+}
+
+// Evaluates the column into Entry. Pure in (column, seed).
+static void FillEntry(ColumnBoundsEntry *Entry, int ColumnX, int ColumnZ,
+                      uint64_t Seed) {
   float High = 0.0F;
   float Low = 0.0F;
   int WaterHigh = 0;
-  ColumnDensityBounds(ColumnX, ColumnZ, Table->Seed, &High, &Low, &WaterHigh);
+  ColumnDensityBounds(ColumnX, ColumnZ, Seed, &High, &Low, &WaterHigh);
   *Entry = (ColumnBoundsEntry){.ColumnX = ColumnX,
                                .ColumnZ = ColumnZ,
                                .HighBlock = (int16_t)floorf(High),
@@ -60,9 +69,84 @@ static ColumnBoundsEntry *Resolve(ColumnBoundsTable *Table, int ColumnX,
                                .WaterHigh = (int16_t)WaterHigh,
                                .LayerKey = 0U,
                                .Valid = true};
+}
+
+// Returns the column's entry, evaluating it when the slot holds another
+// column or nothing. Reports whether it had to evaluate.
+static ColumnBoundsEntry *Resolve(ColumnBoundsTable *Table, int ColumnX,
+                                  int ColumnZ, bool *OutComputed) {
+  ColumnBoundsEntry *Entry = SlotFor(Table, ColumnX, ColumnZ);
+  if (SlotHolds(Entry, ColumnX, ColumnZ)) {
+    *OutComputed = false;
+    return Entry;
+  }
+  FillEntry(Entry, ColumnX, ColumnZ, Table->Seed);
   Table->Computed++;
   *OutComputed = true;
   return Entry;
+}
+
+// The disc one ColumnBoundsEnsure pass covers, and how far its centre moved
+// from the last pass's.
+typedef struct {
+  int Span;
+  int SpanSq;
+  int ShiftX;
+  int ShiftZ;
+  bool Shifted;
+} EnsurePass;
+
+// Whether the pass visits the column at Dx, Dz from its centre: inside its
+// disc, and not inside the last pass's disc when it moved by one column at
+// most.
+static bool PassVisits(const EnsurePass *Pass, int Dx, int Dz) {
+  if ((Dx * Dx) + (Dz * Dz) > Pass->SpanSq) {
+    return false;
+  }
+  int OldDx = Dx + Pass->ShiftX;
+  int OldDz = Dz + Pass->ShiftZ;
+  return !Pass->Shifted || (OldDx * OldDx) + (OldDz * OldDz) > Pass->SpanSq;
+}
+
+// One parallel pass: the square around the disc cut into PARALLEL_TILE tiles,
+// one item each. Every column of the disc has a slot of its own (the caller
+// checks the disc fits the table), and only the item whose tile holds the
+// column reads or writes that slot, so items never share one; the table is
+// otherwise only read (Seed) until the batch has returned.
+typedef struct {
+  ColumnBoundsTable *Table;
+  EnsurePass Pass;
+  int CenterX;
+  int CenterZ;
+  int TilesPerSide;
+  atomic_int Evaluated;
+} EnsureBatch;
+
+static void EnsureTile(void *Ctx, int Index) {
+  EnsureBatch *Batch = (EnsureBatch *)Ctx;
+  int Span = Batch->Pass.Span;
+  int FirstDx = -Span + ((Index / Batch->TilesPerSide) * PARALLEL_TILE);
+  int FirstDz = -Span + ((Index % Batch->TilesPerSide) * PARALLEL_TILE);
+  int EndDx = (FirstDx + PARALLEL_TILE <= Span) ? FirstDx + PARALLEL_TILE
+                                                : Span + 1;
+  int EndDz = (FirstDz + PARALLEL_TILE <= Span) ? FirstDz + PARALLEL_TILE
+                                                : Span + 1;
+  int Evaluated = 0;
+  for (int Dx = FirstDx; Dx < EndDx; Dx++) {
+    for (int Dz = FirstDz; Dz < EndDz; Dz++) {
+      if (!PassVisits(&Batch->Pass, Dx, Dz)) {
+        continue;
+      }
+      int ColumnX = Batch->CenterX + Dx;
+      int ColumnZ = Batch->CenterZ + Dz;
+      ColumnBoundsEntry *Entry = SlotFor(Batch->Table, ColumnX, ColumnZ);
+      if (!SlotHolds(Entry, ColumnX, ColumnZ)) {
+        FillEntry(Entry, ColumnX, ColumnZ, Batch->Table->Seed);
+        Evaluated++;
+      }
+    }
+  }
+  atomic_fetch_add(&Batch->Evaluated, Evaluated);
 }
 
 int ColumnBoundsEnsure(ColumnBoundsTable *Table, int CenterX, int CenterZ,
@@ -86,31 +170,62 @@ int ColumnBoundsEnsure(ColumnBoundsTable *Table, int CenterX, int CenterZ,
                      (uint32_t)Table->ReachAbove) + 1U;
 
   int Span = Radius + Table->ReachColumns;
-  int SpanSq = Span * Span;
-  int Evaluated = 0;
   // A column inside the last pass's disc was resolved by it. Its slot can only
   // have gone to a column outside both discs since (the table is wider than
   // any disc), and Resolve evaluates it again on demand if so; skipping it
   // here only moves that rare cost to its first query.
   int ShiftX = CenterX - Table->EnsuredX;
   int ShiftZ = CenterZ - Table->EnsuredZ;
-  bool Shifted = Table->EnsuredValid && Table->EnsuredSpan == Span &&
-                 abs(ShiftX) <= 1 && abs(ShiftZ) <= 1;
-  // Row by row, so neighbouring columns meet their shared lattice corners
-  // while the shape memo still holds them.
-  for (int Dx = -Span; Dx <= Span; Dx++) {
-    for (int Dz = -Span; Dz <= Span; Dz++) {
-      if ((Dx * Dx) + (Dz * Dz) > SpanSq) {
-        continue;
+  EnsurePass Pass = {.Span = Span,
+                     .SpanSq = Span * Span,
+                     .ShiftX = ShiftX,
+                     .ShiftZ = ShiftZ,
+                     .Shifted = Table->EnsuredValid &&
+                                Table->EnsuredSpan == Span &&
+                                abs(ShiftX) <= 1 && abs(ShiftZ) <= 1};
+
+  // A disc wider than the table would give two of its columns one slot, which
+  // parallel items must never share.
+  int Missing = 0;
+  if (!Pass.Shifted && ChunkWorkerThreadCount() > 0 &&
+      (2 * Span) + 1 <= COLUMN_BOUNDS_SIDE) {
+    for (int Dx = -Span; Dx <= Span && Missing < PARALLEL_MIN_COLUMNS; Dx++) {
+      for (int Dz = -Span; Dz <= Span; Dz++) {
+        if (PassVisits(&Pass, Dx, Dz) &&
+            !SlotHolds(SlotFor(Table, CenterX + Dx, CenterZ + Dz),
+                       CenterX + Dx, CenterZ + Dz)) {
+          Missing++;
+        }
       }
-      int OldDx = Dx + ShiftX;
-      int OldDz = Dz + ShiftZ;
-      if (Shifted && (OldDx * OldDx) + (OldDz * OldDz) <= SpanSq) {
-        continue;
+    }
+  }
+
+  int Evaluated = 0;
+  if (Missing >= PARALLEL_MIN_COLUMNS) {
+    // A teleport or the first pass: the whole disc, a few thousand columns at
+    // tens of microseconds each, spread over the workers.
+    int TilesPerSide = ((2 * Span) + PARALLEL_TILE) / PARALLEL_TILE;
+    EnsureBatch Batch = {.Table = Table,
+                         .Pass = Pass,
+                         .CenterX = CenterX,
+                         .CenterZ = CenterZ,
+                         .TilesPerSide = TilesPerSide};
+    atomic_init(&Batch.Evaluated, 0);
+    ChunkWorkerParallelFor(EnsureTile, &Batch, TilesPerSide * TilesPerSide);
+    Evaluated = atomic_load(&Batch.Evaluated);
+    Table->Computed += (uint64_t)Evaluated;
+  } else {
+    // Row by row, so neighbouring columns meet their shared lattice corners
+    // while the shape memo still holds them.
+    for (int Dx = -Span; Dx <= Span; Dx++) {
+      for (int Dz = -Span; Dz <= Span; Dz++) {
+        if (!PassVisits(&Pass, Dx, Dz)) {
+          continue;
+        }
+        bool Computed = false;
+        (void)Resolve(Table, CenterX + Dx, CenterZ + Dz, &Computed);
+        Evaluated += Computed ? 1 : 0;
       }
-      bool Computed = false;
-      (void)Resolve(Table, CenterX + Dx, CenterZ + Dz, &Computed);
-      Evaluated += Computed ? 1 : 0;
     }
   }
   Table->EnsuredX = CenterX;

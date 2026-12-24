@@ -66,7 +66,9 @@ void ColumnBoundsInit(ColumnBoundsTable *Table);
 
 // Evaluates every column within Radius plus the structure reach of the centre
 // column that the table does not hold yet, and refreshes the reach. Returns
-// how many columns were evaluated.
+// how many columns were evaluated. A pass that lacks many columns (a teleport,
+// the first pass) shares them with the chunk workers and returns once all are
+// held; the table ends the same either way.
 int ColumnBoundsEnsure(ColumnBoundsTable *Table, int CenterX, int CenterZ,
                        int Radius, uint64_t Seed);
 

@@ -8,6 +8,7 @@
 #include "core/profiler.h"
 #include "platform/os_limits.h"
 #include <pthread.h>
+#include <sched.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -83,7 +84,24 @@ typedef struct ChunkWorkerState {
   MeshJobRunner MeshRunner;
   LodJobRunner LodRunner;
   MeshJobRunner LodMeshRunner;
+
+  // The ChunkWorkerParallelFor batch. Fn, Ctx, Count and Active change only
+  // under QueueMutex. Active stays set until no worker is inside, and the
+  // cursor is reset only by a batch that starts while Active is clear, so a
+  // worker that took an index always ran it for the batch it joined.
+  ChunkWorkerItemFn ParallelFn;
+  void *ParallelCtx;
+  int ParallelCount;
+  bool ParallelActive;
+  atomic_int ParallelNext;
+  // Workers between joining and leaving the batch. Changed under QueueMutex;
+  // atomic so the caller can spin on it without the lock.
+  atomic_int ParallelInside;
+  pthread_cond_t ParallelLeft;
 } ChunkWorkerState;
+
+// Set on worker threads, so a batch is never started from inside one.
+static _Thread_local bool SIsWorkerThread = false;
 
 static ChunkWorkerState *GetWorkerState(void) {
   static ChunkWorkerState State = {
@@ -108,9 +126,16 @@ static bool HasChunkWork(const ChunkWorkerState *State) {
   return State->MeshHead != State->MeshTail;
 }
 
+// Caller holds QueueMutex. A batch with items left to hand out.
+static bool ParallelPending(ChunkWorkerState *State) {
+  return State->ParallelActive &&
+         atomic_load(&State->ParallelNext) < State->ParallelCount;
+}
+
 // Caller holds QueueMutex.
-static bool HasWork(const ChunkWorkerState *State) {
-  return HasChunkWork(State) || State->LodHead != State->LodTail ||
+static bool HasWork(ChunkWorkerState *State) {
+  return ParallelPending(State) || HasChunkWork(State) ||
+         State->LodHead != State->LodTail ||
          State->LodMeshHead != State->LodMeshTail;
 }
 
@@ -217,9 +242,22 @@ static void RunGeneration(Chunk *Target, int WorkerIndex) {
   Target->IsGenerating = false;
 }
 
+// Takes items of the batch until none is left.
+static void RunParallelItems(ChunkWorkerState *State, ChunkWorkerItemFn Item,
+                             void *Ctx, int Count) {
+  for (;;) {
+    int Index = atomic_fetch_add(&State->ParallelNext, 1);
+    if (Index >= Count) {
+      return;
+    }
+    Item(Ctx, Index);
+  }
+}
+
 static void *WorkerLoop(void *Arg) {
   ChunkWorkerState *State = GetWorkerState();
   int WorkerIndex = (Arg != (void *)0) ? *(const int *)Arg : 0;
+  SIsWorkerThread = true;
   // Reported inside the lock this loop takes anyway for its next job, so a
   // completion costs no extra lock round trip. It is pushed before the wait
   // below, so a worker going idle never sits on one.
@@ -242,6 +280,22 @@ static void *WorkerLoop(void *Arg) {
     if (!atomic_load(&State->WorkerRunning) && !HasChunkWork(State)) {
       pthread_mutex_unlock(&State->QueueMutex);
       break;
+    }
+
+    // A batch first: its caller is waiting for it inside a frame.
+    if (ParallelPending(State)) {
+      atomic_fetch_add(&State->ParallelInside, 1);
+      ChunkWorkerItemFn Item = State->ParallelFn;
+      void *Ctx = State->ParallelCtx;
+      int Count = State->ParallelCount;
+      pthread_mutex_unlock(&State->QueueMutex);
+      RunParallelItems(State, Item, Ctx, Count);
+      pthread_mutex_lock(&State->QueueMutex);
+      if (atomic_fetch_sub(&State->ParallelInside, 1) == 1) {
+        pthread_cond_signal(&State->ParallelLeft);
+      }
+      pthread_mutex_unlock(&State->QueueMutex);
+      continue;
     }
 
     Chunk *GenerationTarget = (Chunk *)0;
@@ -347,6 +401,10 @@ void InitChunkWorker(int ThreadCount, int RenderDistance) {
   atomic_store(&State->WorkerRunning, true);
   pthread_mutex_init(&State->QueueMutex, (const pthread_mutexattr_t *)0);
   pthread_cond_init(&State->WorkAvail, (const pthread_condattr_t *)0);
+  pthread_cond_init(&State->ParallelLeft, (const pthread_condattr_t *)0);
+  State->ParallelActive = false;
+  atomic_store(&State->ParallelNext, 0);
+  atomic_store(&State->ParallelInside, 0);
   int Started = 0;
   for (int Idx = 0; Idx < ClampedCount; Idx++) {
     // Each worker owns a mesher scratch, identified by this index. The storage
@@ -368,6 +426,53 @@ void InitChunkWorker(int ThreadCount, int RenderDistance) {
   }
 }
 
+void ChunkWorkerParallelFor(ChunkWorkerItemFn Item, void *Ctx, int Count) {
+  // Rounds of the caller's own spin before it sleeps on the condition: the
+  // last items usually end within microseconds of the caller's own.
+  const int LEAVE_SPIN_ROUNDS = 256;
+  ChunkWorkerState *State = GetWorkerState();
+  bool Shared = false;
+  if (State->ThreadCount > 0 && Count > 1 && !SIsWorkerThread) {
+    pthread_mutex_lock(&State->QueueMutex);
+    if (!State->ParallelActive) {
+      State->ParallelFn = Item;
+      State->ParallelCtx = Ctx;
+      State->ParallelCount = Count;
+      atomic_store(&State->ParallelNext, 0);
+      State->ParallelActive = true;
+      pthread_cond_broadcast(&State->WorkAvail);
+      Shared = true;
+    }
+    pthread_mutex_unlock(&State->QueueMutex);
+  }
+  if (!Shared) {
+    for (int Index = 0; Index < Count; Index++) {
+      Item(Ctx, Index);
+    }
+    return;
+  }
+
+  RunParallelItems(State, Item, Ctx, Count);
+  // Every index is handed out; what is left runs on workers still inside.
+  for (int Round = 0; Round < LEAVE_SPIN_ROUNDS &&
+                      atomic_load(&State->ParallelInside) > 0;
+       Round++) {
+    sched_yield();
+  }
+  pthread_mutex_lock(&State->QueueMutex);
+  // No worker joins from here on: the cursor has passed Count, so the batch is
+  // no longer pending. One that joined has left once the count is 0: it
+  // decrements under this lock after its last item, which also publishes what
+  // its items wrote. The batch stays active through the wait, which releases
+  // the lock, so another caller runs its items itself rather than resetting
+  // the cursor under a worker still inside.
+  while (atomic_load(&State->ParallelInside) > 0) {
+    pthread_cond_wait(&State->ParallelLeft, &State->QueueMutex);
+  }
+  State->ParallelActive = false;
+  pthread_mutex_unlock(&State->QueueMutex);
+}
+
 void CloseChunkWorker(void) {
   ChunkWorkerState *State = GetWorkerState();
   // Under the lock: a worker that has just seen it still running and found no
@@ -382,6 +487,7 @@ void CloseChunkWorker(void) {
     pthread_join(State->WorkerThreads[Idx], (void **)0);
   }
   State->ThreadCount = 0;
+  pthread_cond_destroy(&State->ParallelLeft);
   pthread_cond_destroy(&State->WorkAvail);
   pthread_mutex_destroy(&State->QueueMutex);
   ColumnCacheFreeWorkers();
