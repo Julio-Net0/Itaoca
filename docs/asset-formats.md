@@ -154,7 +154,7 @@ The climate fields and selection weights. A missing or malformed file leaves the
 | `temperatureNoise`, `humidityNoise`, `variantNoise` | `gradient` noise fields (format below) for the three climate axes; about 10k, 9k and 4k block wavelengths. |
 | `seaTemperatureNoise` | Slow `gradient` field (about 40k) for the sea surface temperature. |
 | `edgeNoise` | `gradient` field whose two decorrelated samples warp where the three climate fields are read, so biome borders wander instead of tracing the smooth contours. |
-| `climate.temperatureCdf`, `humidityCdf`, `variantCdf`, `seaTemperatureCdf` | CDF tables mapping each field to a uniform `[0, 1]`. Rebuild with `MineGameServer --noise-cdf "assets/biome_params.json#temperatureNoise" ...` after changing a field; a missing or stale table falls back to a linear map. |
+| `climate.temperatureCdf`, `humidityCdf`, `variantCdf`, `seaTemperatureCdf` | CDF tables mapping each field to a uniform `[0, 1]`. Rebuild with `ItaocaServer --noise-cdf "assets/biome_params.json#temperatureNoise" ...` after changing a field; a missing or stale table falls back to a linear map. |
 | `climate.edgeAmplitude` | Edge warp displacement in blocks. |
 | `climate.dither` | Amplitude of a per-column hash dither added to the three axes, which breaks the last smooth contour at block scale. |
 | `climate.lapse`, `lapseStart` | Temperature drops by `lapse` per block of elevation above `lapseStart`. Sea cells sit below it, so the ocean bands follow the sea surface temperature alone. |
@@ -224,18 +224,18 @@ A 2D simplex noise written for the worldgen v2 macro fields (`src/core/noise_gra
 A CDF table maps a field's value to `u` in `[0, 1]` with a uniform distribution, so a threshold on `u` sets an exact area share (for example the ocean share) whatever the field's octaves, gain or warp. Build one offline from a file holding a single noise field object, or from one object of a file with `file.json#key`:
 
 ```powershell
-build/MineGameServer.exe --noise-cdf path/to/field.json path/to/field_cdf.json
+build/ItaocaServer.exe --noise-cdf path/to/field.json path/to/field_cdf.json
 ```
 
 ```powershell
-cd build; ./MineGameServer.exe --noise-cdf "assets/worldgen/noise.json#continent" ../assets/worldgen/continent_cdf.json
+cd build; ./ItaocaServer.exe --noise-cdf "assets/worldgen/noise.json#continent" ../assets/worldgen/continent_cdf.json
 ```
 
 The builder samples 64 seeds × 65536 positions within ±4e6 blocks. The output JSON holds:
 
 | Field | Meaning |
 |---|---|
-| `format`, `version` | `"minegame-noise-cdf"`, `1`. |
+| `format`, `version` | `"itaoca-noise-cdf"`, `1`. |
 | `sourceHash` | 16 hex digits identifying the field description (kind, fractal, octaves, wavelength or frequency, lacunarity, gain, `improveXZ`, warp; not the salt). |
 | `source` | A readable copy of the field description. |
 | `seeds`, `samplesPerSeed`, `bins` | The sampling, with `bins` = 256. |

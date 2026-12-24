@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char *const CDF_FORMAT = "minegame-noise-cdf";
+static const char *const CDF_FORMAT = "itaoca-noise-cdf";
 enum { CDF_FORMAT_VERSION = 1, HASH_HEX_CHARS = 16 };
 
 void NoiseCdfSamplePosition(const NoiseCdfSampling *Sampling, uint64_t Seed,
@@ -310,7 +310,7 @@ bool NoiseCdfReadJson(NoiseCdfTable *Out, const NoiseFieldDesc *Expected,
     FormatHash(Table.SourceHash, Stored);
     FormatHash(ExpectedHash, Current);
     LogError("NOISE_CDF: %s was measured from field %s but the field is now "
-             "%s; rebuild it with MineGameServer --noise-cdf",
+             "%s; rebuild it with ItaocaServer --noise-cdf",
              Path, Stored, Current);
     return false;
   }

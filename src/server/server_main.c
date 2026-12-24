@@ -320,7 +320,7 @@ static void ApplyProcessLimits(const ServerLaunchOptions *Options) {
     LogInfo("SERVER: simulation --ram-limit %zu MB", Options->RamLimitMb);
     (void)OsLimitProcessMemory(Options->RamLimitMb * BYTES_PER_MEGABYTE);
   }
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   if (Options->CpuSlowdown > 1.0) {
     ProfilerSetSlowdown(Options->CpuSlowdown);
     LogInfo("SERVER: simulation --cpu-slowdown %.2f", Options->CpuSlowdown);
@@ -332,7 +332,7 @@ static void PrintServerHelp(const char *ProgramName) {
   const char *Name =
       (ProgramName != (const char *)0 && ProgramName[0] != '\0')
           ? ProgramName
-          : "MineGameServer";
+          : "ItaocaServer";
   (void)printf(
       "Usage: %s [options]\n\n"
       "Options:\n"

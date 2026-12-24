@@ -4,8 +4,8 @@
 # the driver's choice), which collects the files and builds the comparison.
 # By hand:
 #
-#   build/MineGame.exe --script scripts/bench_tier.mgs --script-out automation_out/bench_manual
-#   build/MineGame.exe --script scripts/bench_tier.mgs --gl-tier 0 --script-out ...
+#   build/Itaoca.exe --script scripts/bench_tier.mgs --script-out automation_out/bench_manual
+#   build/Itaoca.exe --script scripts/bench_tier.mgs --gl-tier 0 --script-out ...
 #
 # Writes surface.png/.json and underground.png/.json to the output directory,
 # and three per-frame profiler captures next to the executable, in this order:

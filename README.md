@@ -1,8 +1,10 @@
-# MineGame: Voxel Engine Experiment
+# Itaoca: Voxel Engine Experiment
 
-[![CI](https://github.com/Julio-Net0/MineGame/actions/workflows/ci.yml/badge.svg)](https://github.com/Julio-Net0/MineGame/actions/workflows/ci.yml)
+[![CI](https://github.com/Julio-Net0/Itaoca/actions/workflows/ci.yml/badge.svg)](https://github.com/Julio-Net0/Itaoca/actions/workflows/ci.yml)
 
 A minimalist Minecraft-inspired voxel engine built from scratch in **C17** on **GLFW** and **OpenGL**. Infinite procedural terrain, biomes, threaded chunk generation and a persistent world, written with a focus on memory management, static-analysis cleanliness and squeezing the most out of the CPU and GPU.
+
+*Itaoca* comes from Tupi: *itá* (stone) + *oca* (house), a stone house or a cave. The project was previously called MineGame, and releases up to v0.4-beta keep that name.
 
 ## ⬇️ Downloads
 
@@ -10,9 +12,9 @@ Every push to `master` is built for Linux and Windows automatically. Pick a perm
 
 |  | **Latest release** | **Nightly build** |
 |---|---|---|
-| | [Release page](https://github.com/Julio-Net0/MineGame/releases/latest) | [Release page](https://github.com/Julio-Net0/MineGame/releases/tag/nightly) |
-| 🐧 Linux | [MineGame-linux-x86_64.zip](https://github.com/Julio-Net0/MineGame/releases/latest/download/MineGame-linux-x86_64.zip) | [MineGame-linux-x86_64.zip](https://github.com/Julio-Net0/MineGame/releases/download/nightly/MineGame-linux-x86_64.zip) |
-| 🪟 Windows | [MineGame-windows-x86_64.zip](https://github.com/Julio-Net0/MineGame/releases/latest/download/MineGame-windows-x86_64.zip) | [MineGame-windows-x86_64.zip](https://github.com/Julio-Net0/MineGame/releases/download/nightly/MineGame-windows-x86_64.zip) |
+| | [Release page](https://github.com/Julio-Net0/Itaoca/releases/latest) | [Release page](https://github.com/Julio-Net0/Itaoca/releases/tag/nightly) |
+| 🐧 Linux | [MineGame-linux-x86_64.zip](https://github.com/Julio-Net0/Itaoca/releases/latest/download/MineGame-linux-x86_64.zip) | [Itaoca-linux-x86_64.zip](https://github.com/Julio-Net0/Itaoca/releases/download/nightly/Itaoca-linux-x86_64.zip) |
+| 🪟 Windows | [MineGame-windows-x86_64.zip](https://github.com/Julio-Net0/Itaoca/releases/latest/download/MineGame-windows-x86_64.zip) | [Itaoca-windows-x86_64.zip](https://github.com/Julio-Net0/Itaoca/releases/download/nightly/Itaoca-windows-x86_64.zip) |
 | | a published version, kept forever | the newest `master` commit, replaced on every push |
 
 **Extract the archive and launch the executable from inside the extracted folder** — assets are loaded relative to the working directory. See **[Releases](docs/releases.md)** for platform requirements and the difference between the two.
@@ -85,7 +87,7 @@ Or build it manually:
 ```powershell
 cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc
 cmake --build build
-./build/MineGame.exe
+./build/Itaoca.exe
 ```
 
 #### 🐧 Linux
@@ -93,7 +95,7 @@ cmake --build build
 ```bash
 cmake -S . -B build -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc
 cmake --build build
-./build/MineGame
+./build/Itaoca
 ```
 
 ### Build options
@@ -101,7 +103,7 @@ cmake --build build
 | Option | Default | What it does |
 |---|---|---|
 | `CMAKE_BUILD_TYPE` | `Release` | `Release` is `-O3` plus link-time optimization. `Debug` is `-g` with no optimization and no LTO. |
-| `MINEGAME_PROFILE` | `ON` | Frame profiler: per-subsystem timings in the F3 overlay and the `/profile` command. `OFF` removes it entirely — no timing calls, no storage, nothing left in the binary. |
+| `ITAOCA_PROFILE` | `ON` | Frame profiler: per-subsystem timings in the F3 overlay and the `/profile` command. `OFF` removes it entirely — no timing calls, no storage, nothing left in the binary. |
 
 `CMAKE_BUILD_TYPE` is defaulted by the project rather than left empty. CMake contributes no optimization flags when it is unset, so an unconfigured tree would compile at GCC's `-O0` default — which for this engine is several times slower and would make any profiling measurement misleading. Building unoptimized is still available, it just has to be asked for:
 
@@ -120,7 +122,7 @@ External Minecraft resource packs (`.zip`) are loaded automatically at startup w
 
 ### Profiling
 
-With `MINEGAME_PROFILE=ON` (the default), **F3** shows per-subsystem wall-clock timings in microseconds — average, peak and 1% low over a rolling window — alongside the whole-frame total, so the share the subsystems do not account for is visible rather than guessed.
+With `ITAOCA_PROFILE=ON` (the default), **F3** shows per-subsystem wall-clock timings in microseconds — average, peak and 1% low over a rolling window — alongside the whole-frame total, so the share the subsystems do not account for is visible rather than guessed.
 
 Microseconds rather than milliseconds, and per subsystem rather than one frame total, because FPS is useless as an optimization signal: on a fast machine the entire frame costs a fraction of a millisecond, while the ratio between a subsystem's cost before and after a change holds across machines even when the absolute framerate does not.
 
@@ -160,7 +162,7 @@ Results land in `automation_out/bench/` (`report.md`, `summary.json`, and per-ru
 To see whether a change made world loading faster or slower, one command loads the same places with two builds in alternating pairs and reports the change with its 95 % interval:
 
 ```bash
-python scripts/bench_load.py --base path/to/old/MineGame.exe --new build/MineGame.exe --hidden
+python scripts/bench_load.py --base path/to/old/Itaoca.exe --new build/Itaoca.exe --hidden
 ```
 
 It loads the spawn, a coral reef and a mountain range (`--poses spawn,reef,mtn`) once with each build per round (`--pairs`, 8 by default) and compares the near load time, the generation and meshing cost per call, and the worker CPU time per load. Before each round it waits until five back-to-back 1 s CPU samples are all under 20 % (a busy sample restarts the window, and a busy machine is sampled every 5 s); `--busy-process <NAME>` also waits for a program to close, and `--no-idle-wait` turns the wait off. Load times vary by several percent between runs, so a small change needs 20 pairs or more; the same executable given twice shows the noise of the machine.
@@ -175,21 +177,21 @@ Before a change is committed, one command runs the standard checks against a bui
 python scripts/run_gates.py --base path/to/base/build --golden automation_out/golden_c22 --hidden
 ```
 
-`--base` and `--new` (default `build`) are build folders holding `MineGame.exe`, `MineGameServer.exe` and `assets/`. It runs the server self-tests of both builds side by side (worldgen and LOD at three seeds, sky light, noise, protocol and load volumes) and requires the same exit codes and the same logs once timing values are masked; at the same time it runs `clang-tidy` on the C files changed against `HEAD` (`--since <ref>` or `--files` to choose), including the `.c` files that include a changed header, and fails on any warning. Then, after one idle machine wait, it runs the golden suite at R8 and R16 against `--golden` and the plain suite at R16, one after another. Every step runs even after a failure (`--fail-fast` stops early, `--steps` runs a subset), and the summary lists each step's status, its time and the log of each failure. Self-test failures that also fail on `master` are listed by name, seed and message in `KNOWN_FAILURES` and show as `KNOWN FAIL`; the command fails if one changes its message, starts passing, or fails differently on the two builds. Logs land in a new folder under the system temp folder (`--out-root` to choose). The exit code is 0 when every step passed and 1 otherwise.
+`--base` and `--new` (default `build`) are build folders holding `Itaoca.exe`, `ItaocaServer.exe` and `assets/`. It runs the server self-tests of both builds side by side (worldgen and LOD at three seeds, sky light, noise, protocol and load volumes) and requires the same exit codes and the same logs once timing values are masked; at the same time it runs `clang-tidy` on the C files changed against `HEAD` (`--since <ref>` or `--files` to choose), including the `.c` files that include a changed header, and fails on any warning. Then, after one idle machine wait, it runs the golden suite at R8 and R16 against `--golden` and the plain suite at R16, one after another. Every step runs even after a failure (`--fail-fast` stops early, `--steps` runs a subset), and the summary lists each step's status, its time and the log of each failure. Self-test failures that also fail on `master` are listed by name, seed and message in `KNOWN_FAILURES` and show as `KNOWN FAIL`; the command fails if one changes its message, starts passing, or fails differently on the two builds. Logs land in a new folder under the system temp folder (`--out-root` to choose). The exit code is 0 when every step passed and 1 otherwise.
 
 ### Low-spec simulation
 
 Launch flags constrain the process to approximate weaker hardware in a repeatable, per-run way, and can be combined in any order with the optional `<width> <height>` window size:
 
 ```powershell
-./build/MineGame.exe 1280 720 --workers 2 --cores 2 --cpu-slowdown 3 --ram-limit 512
+./build/Itaoca.exe 1280 720 --workers 2 --cores 2 --cpu-slowdown 3 --ram-limit 512
 ```
 
 | Flag | Range | Effect |
 |---|---|---|
 | `--workers <N>` | `1` .. `16` (`CHUNK_WORKER_MAX_THREADS`) | Spawn `N` chunk worker threads instead of the default (usable logical processors minus one, so `--cores` lowers it too). |
 | `--cores <N>` | `>= 1` (clamped to physical cores) | Pin the process to one logical processor on each of the first `N` physical cores so SMT siblings are not counted as separate cores. |
-| `--cpu-slowdown <K>` | `1.0` .. `16.0` | Busy-wait at the end of every CPU-bound profiler scope until `K` times its measured wall duration has elapsed, recording the stretched duration. Requires `MINEGAME_PROFILE=ON`. |
+| `--cpu-slowdown <K>` | `1.0` .. `16.0` | Busy-wait at the end of every CPU-bound profiler scope until `K` times its measured wall duration has elapsed, recording the stretched duration. Requires `ITAOCA_PROFILE=ON`. |
 | `--ram-limit <MB>` | `>= 1` (MB) | Cap process memory through the OS (a Job Object commit limit on Windows, `RLIMIT_DATA` on Linux) before the world is allocated. |
 
 Every active flag is logged at startup with its applied value and displayed on the **F3** overlay (`SIM: workers 2 cores 2 cpu x3.0 ram 512 MB`), so screenshots and captures taken under simulation are never mistaken for unconstrained runs. On exit, the engine logs the peak process memory (`committed` on Windows, `resident` on Linux) whether or not `--ram-limit` was set.
@@ -204,7 +206,7 @@ Every active flag is logged at startup with its applied value and displayed on t
 A plain-text scenario script (`--script`) drives the game inside the normal frame loop, captures screenshots and JSON state dumps, and exits on its own so runs and benchmarks can be repeated unattended:
 
 ```powershell
-./build/MineGame.exe --script scripts/spawn_overview.mgs --script-out automation_out --script-timeout 120
+./build/Itaoca.exe --script scripts/spawn_overview.mgs --script-out automation_out --script-timeout 120
 ```
 
 | Flag | Default / Range | Effect |

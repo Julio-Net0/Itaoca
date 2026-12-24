@@ -1,7 +1,7 @@
 # World generation check: renders the terrain around the spawn column to images
 # and statistics, then dumps state.
 #
-#   build/MineGame.exe --script scripts/worldgen.mgs --script-out automation_out/worldgen
+#   build/Itaoca.exe --script scripts/worldgen.mgs --script-out automation_out/worldgen
 #
 # spawn_height.png / spawn_biome.png: 256x256 preliminary surface and biome.
 # spawn_slice.png: X-Y slice through the spawn column from the bedrock floor to

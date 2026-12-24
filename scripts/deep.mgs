@@ -1,6 +1,6 @@
 # Vertical load window check underground.
 #
-#   build/MineGame.exe --script scripts/deep.mgs --script-timeout 600
+#   build/Itaoca.exe --script scripts/deep.mgs --script-timeout 600
 #
 # Descends the spawn column in noclip and dumps state at three depths. The
 # loadWindow block of each dump (lo, hi, layers) is the active chunk-layer range

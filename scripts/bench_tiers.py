@@ -3,7 +3,7 @@
 this machine and writes a comparison table.
 
     python scripts/bench_tiers.py
-    python scripts/bench_tiers.py --render-distance 8,16,32 --binary path/to/MineGame.exe
+    python scripts/bench_tiers.py --render-distance 8,16,32 --binary path/to/Itaoca.exe
     python scripts/bench_tiers.py --hidden        # no window on screen, focus untouched
     python scripts/bench_tiers.py --monitor 2     # window on the second monitor
 
@@ -261,7 +261,7 @@ def main() -> int:
     repo = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--binary", type=Path, default=None,
-                        help="MineGame executable (auto-detected like run_regression.py if omitted).")
+                        help="Itaoca executable (auto-detected like run_regression.py if omitted).")
     parser.add_argument("--render-distance", type=parse_distances, default=[8, 16],
                         help="Comma-separated render distances to benchmark (default 8,16).")
     parser.add_argument("--tiers", type=parse_variants, default=list(DEFAULT_VARIANTS),

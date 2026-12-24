@@ -136,7 +136,7 @@ static bool InitGame(World **WorldVal, Player *PlayerVal, GameCamera *PlayerCame
   PlatformWindowDesc WindowDesc = {
       .Width = Options->Window.Width,
       .Height = Options->Window.Height,
-      .Title = "MineGame Beta 4",
+      .Title = "Itaoca Beta 4",
       .Hidden = Options->Hidden,
       .Monitor = Options->Monitor,
       .MaxApiVersion = Options->GlVersionCap,
@@ -240,7 +240,7 @@ static bool InitGame(World **WorldVal, Player *PlayerVal, GameCamera *PlayerCame
     LogInfo("MAIN: %d chunk workers (usable logical processors - 1)",
             WorkerCount);
   }
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   if (Options->CpuSlowdown > 1.0) {
     ProfilerSetSlowdown(Options->CpuSlowdown);
     LogInfo("MAIN: simulation --cpu-slowdown %.2f", Options->CpuSlowdown);
@@ -314,7 +314,7 @@ static void CleanupGame(World *WorldVal) {
   LodFillShutdown();
   LodRendererShutdown();
   LodIngestShutdown();
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   ProfilerStopCapture();
   (void)RendererCheckRenderableSet(WorldVal);
   RendererLogVisibilityStats(WorldVal);

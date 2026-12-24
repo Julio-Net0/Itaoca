@@ -129,7 +129,7 @@ typedef struct {
   int Count;
 } DebugSegment;
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
 enum {
   SOLID_QUERY_COUNT = 2
 };
@@ -227,7 +227,7 @@ typedef struct {
   bool CaptureRequested;
   CoreImage Capture;
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   // Double-buffered occlusion queries around the solid chunk pass. One slot is
   // written by the current frame while the other, issued at least one frame
   // earlier, is polled with GL_QUERY_RESULT_AVAILABLE so reading it never
@@ -1084,7 +1084,7 @@ void RenderBackendInit(void) {
     State->FreeList[IdxI] = (MeshHandle)(MESH_POOL_CAPACITY - 1 - IdxI);
   }
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   glGenQueries(SOLID_QUERY_COUNT, State->SolidQueries);
   for (int Idx = 0; Idx < SOLID_QUERY_COUNT; Idx++) {
     State->SolidQueryPending[Idx] = false;
@@ -1145,7 +1145,7 @@ void RenderBackendShutdown(void) {
     glDeleteBuffers(1, &State->DebugVbo);
     State->DebugVao = 0;
   }
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   if (State->SolidQueries[0] != 0) {
     glDeleteQueries(SOLID_QUERY_COUNT, State->SolidQueries);
     for (int Idx = 0; Idx < SOLID_QUERY_COUNT; Idx++) {
@@ -1370,7 +1370,7 @@ static void AppendCubeSolid(Vec3 Pos, float Width, float Height, float Length,
 // Chunk passes
 // ---------------------------------------------------------------------------
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
 static void BeginSolidOcclusionQuery(BackendState *State) {
   if (!State->SolidPassNext) {
     return;
@@ -1560,7 +1560,7 @@ void RenderBeginChunkPass(ChunkPassKind Kind) {
   glBindTexture(GL_TEXTURE_2D_ARRAY, State->BlockArrayTex);
   glBindSampler(BLOCK_TEXTURE_UNIT, State->NearSampler);
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   BeginSolidOcclusionQuery(State);
 #endif
 }
@@ -1580,7 +1580,7 @@ void RenderEndChunkPass(void) {
   }
   State->PassDrawCount = 0;
   glDisable(GL_CLIP_DISTANCE0);
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   EndSolidOcclusionQuery(State);
 #endif
   State->ActiveChunk = NULL;
@@ -1607,7 +1607,7 @@ bool RenderQuerySolidSamples(uint64_t *OutSamples, float *OutOverdraw) {
   if (OutOverdraw != (float *)0) {
     *OutOverdraw = 0.0F;
   }
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   const BackendState *State = GetBackendState();
   if (!State->HasSolidSamples) {
     return false;
@@ -1662,7 +1662,7 @@ void RenderDrawMesh(MeshHandle Handle) {
 void RenderBeginFrame(RenderCamera Camera) {
   PROFILE_BEGIN(SetupStart);
   BackendState *State = GetBackendState();
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   State->SolidPassNext = true;
 #endif
   int Width = 0;

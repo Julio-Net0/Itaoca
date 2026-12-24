@@ -5,7 +5,7 @@
     python scripts/run_gates.py --base old/build --new build --golden G --since master --hidden
     python scripts/run_gates.py --base old/build --golden G --files src/world/world.c --steps tidy
 
---base and --new are build folders holding MineGame.exe, MineGameServer.exe and
+--base and --new are build folders holding Itaoca.exe, ItaocaServer.exe and
 assets/ (--new defaults to build). The steps:
 
 1. Self-tests of both builds, base and new at the same time: worldgen and lod at
@@ -144,10 +144,10 @@ def stage(build: Path, dest: Path) -> Path:
     working directory are its build's own."""
     dest.mkdir(parents=True)
     for item in build.iterdir():
-        if item.name.startswith("MineGameServer") or item.suffix.lower() == ".dll":
+        if item.name.startswith("ItaocaServer") or item.suffix.lower() == ".dll":
             shutil.copy2(item, dest / item.name)
     shutil.copytree(build / "assets", dest / "assets")
-    return next(p for p in dest.iterdir() if p.name.startswith("MineGameServer"))
+    return next(p for p in dest.iterdir() if p.name.startswith("ItaocaServer"))
 
 
 def run_self_tests(server: Path, log_dir: Path) -> dict[tuple[str, str | None], tuple[int, Path, float]]:
@@ -322,7 +322,7 @@ def run_suite(step: str, binary: Path, render_distance: int, golden: Path | None
 
 
 def check_build(path: Path, what: str) -> None:
-    missing = [n for n in ("MineGame", "MineGameServer")
+    missing = [n for n in ("Itaoca", "ItaocaServer")
                if not any((path / (n + ext)).is_file() for ext in (".exe", ""))]
     if missing or not (path / "assets").is_dir():
         die(f"{what} {path} lacks {', '.join(missing) or 'assets/'}")
@@ -365,7 +365,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--no-idle-wait", action="store_true", help="Start the suites without the idle wait.")
     parser.add_argument("--busy-process", action="append", default=[], metavar="NAME",
                         help="Executable that counts as a busy machine for the idle wait; repeatable.")
-    parser.add_argument("--out-root", type=Path, default=Path(tempfile.gettempdir()) / "minegame_gates",
+    parser.add_argument("--out-root", type=Path, default=Path(tempfile.gettempdir()) / "itaoca_gates",
                         help="Parent of the log folder (default: the system temp folder).")
     args = parser.parse_args()
     args.steps = [s.strip() for s in args.steps.split(",") if s.strip()]
@@ -452,7 +452,7 @@ def main() -> int:
                 rows.append(Row(step, "SKIPPED", None, "--fail-fast after a failure"))
                 continue
             print(f"Running {step}", flush=True)
-            row = run_suite(step, binary(args.new, "MineGame"), render_distance, golden, args.hidden, work)
+            row = run_suite(step, binary(args.new, "Itaoca"), render_distance, golden, args.hidden, work)
             failed = failed or row.status == "FAIL"
             rows.append(row)
     else:

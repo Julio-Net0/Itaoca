@@ -1,6 +1,6 @@
 # Occlusion culling parity and reduction check.
 #
-#   build/MineGame.exe --script scripts/occlusion.mgs --script-timeout 600
+#   build/Itaoca.exe --script scripts/occlusion.mgs --script-timeout 600
 #
 # Every pose is captured twice without moving the camera: with /debug occlusion 1
 # and with /debug occlusion 0. Occlusion culling only removes chunks that cannot

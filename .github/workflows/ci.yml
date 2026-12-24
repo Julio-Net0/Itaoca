@@ -48,12 +48,14 @@ jobs:
       # Keyed on CMakeLists.txt, which is where the GLFW revision is declared.
       # The prefix restore-key keeps the cache useful when only the source list
       # changes; FetchContent re-clones by itself if the pinned tag differs.
+      # The project name is part of the key because the cached CMake files store the
+      # absolute checkout path, which contains the repository name.
       - name: Cache fetched dependencies
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-linux-${{ hashFiles('CMakeLists.txt') }}
-          restore-keys: deps-linux-
+          key: deps-itaoca-linux-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: deps-itaoca-linux-
 
       - name: Configure
         run: >
@@ -71,18 +73,18 @@ jobs:
       # scatter files across the user's download folder.
       - name: Package
         run: |
-          STAGE=dist/MineGame-linux-x86_64
+          STAGE=dist/Itaoca-linux-x86_64
           mkdir -p "$STAGE"
-          cp build/MineGame "$STAGE/"
-          cp build/MineGameServer "$STAGE/"
+          cp build/Itaoca "$STAGE/"
+          cp build/ItaocaServer "$STAGE/"
           cp -r build/assets "$STAGE/assets"
-          (cd dist && zip -r MineGame-linux-x86_64.zip MineGame-linux-x86_64)
+          (cd dist && zip -r Itaoca-linux-x86_64.zip Itaoca-linux-x86_64)
 
       - name: Upload archive
         uses: actions/upload-artifact@v4
         with:
-          name: MineGame-linux-x86_64
-          path: dist/MineGame-linux-x86_64.zip
+          name: Itaoca-linux-x86_64
+          path: dist/Itaoca-linux-x86_64.zip
           if-no-files-found: error
 
   lint:
@@ -114,8 +116,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-lint-${{ hashFiles('CMakeLists.txt') }}
-          restore-keys: deps-lint-
+          key: deps-itaoca-lint-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: deps-itaoca-lint-
 
       # Configure alone emits compile_commands.json and populates the GLFW
       # headers the analysis needs; no compilation step is required.
@@ -181,8 +183,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: deps-windows-${{ hashFiles('CMakeLists.txt') }}
-          restore-keys: deps-windows-
+          key: deps-itaoca-windows-${{ hashFiles('CMakeLists.txt') }}
+          restore-keys: deps-itaoca-windows-
 
       # -static is what makes the archive self-contained: MinGW otherwise links
       # libwinpthread and libgcc as DLLs, which a player's machine will not have.
@@ -199,27 +201,27 @@ jobs:
 
       - name: Verify no toolchain DLL dependencies
         run: |
-          objdump -p build/MineGame.exe | grep 'DLL Name' | sort
-          objdump -p build/MineGameServer.exe | grep 'DLL Name' | sort
-          if objdump -p build/MineGame.exe build/MineGameServer.exe | grep -qiE 'lib(gcc|winpthread|stdc\+\+)'; then
+          objdump -p build/Itaoca.exe | grep 'DLL Name' | sort
+          objdump -p build/ItaocaServer.exe | grep 'DLL Name' | sort
+          if objdump -p build/Itaoca.exe build/ItaocaServer.exe | grep -qiE 'lib(gcc|winpthread|stdc\+\+)'; then
             echo 'Binary links a MinGW runtime DLL that players will not have.'
             exit 1
           fi
 
       - name: Package
         run: |
-          STAGE=dist/MineGame-windows-x86_64
+          STAGE=dist/Itaoca-windows-x86_64
           mkdir -p "$STAGE"
-          cp build/MineGame.exe "$STAGE/"
-          cp build/MineGameServer.exe "$STAGE/"
+          cp build/Itaoca.exe "$STAGE/"
+          cp build/ItaocaServer.exe "$STAGE/"
           cp -r build/assets "$STAGE/assets"
-          (cd dist && zip -r MineGame-windows-x86_64.zip MineGame-windows-x86_64)
+          (cd dist && zip -r Itaoca-windows-x86_64.zip Itaoca-windows-x86_64)
 
       - name: Upload archive
         uses: actions/upload-artifact@v4
         with:
-          name: MineGame-windows-x86_64
-          path: dist/MineGame-windows-x86_64.zip
+          name: Itaoca-windows-x86_64
+          path: dist/Itaoca-windows-x86_64.zip
           if-no-files-found: error
 
   test:
@@ -252,14 +254,14 @@ jobs:
       - name: Download Linux archive
         uses: actions/download-artifact@v4
         with:
-          name: MineGame-linux-x86_64
+          name: Itaoca-linux-x86_64
           path: dist
 
       - name: Extract Linux archive
         run: |
-          unzip -q dist/MineGame-linux-x86_64.zip -d dist
-          chmod +x dist/MineGame-linux-x86_64/MineGame
-          chmod +x dist/MineGame-linux-x86_64/MineGameServer
+          unzip -q dist/Itaoca-linux-x86_64.zip -d dist
+          chmod +x dist/Itaoca-linux-x86_64/Itaoca
+          chmod +x dist/Itaoca-linux-x86_64/ItaocaServer
 
       # Once on the render tier the driver selects (multi-draw indirect on
       # llvmpipe), and once capped at tier 1, so the baseline multi-draw path
@@ -268,13 +270,13 @@ jobs:
         run: >
           xvfb-run -a -s "-screen 0 1920x1080x24"
           python3 scripts/run_regression.py
-          --binary dist/MineGame-linux-x86_64/MineGame
+          --binary dist/Itaoca-linux-x86_64/Itaoca
 
       - name: Run regression suite (tier 1)
         run: >
           xvfb-run -a -s "-screen 0 1920x1080x24"
           python3 scripts/run_regression.py
-          --binary dist/MineGame-linux-x86_64/MineGame
+          --binary dist/Itaoca-linux-x86_64/Itaoca
           --gl-tier 1
           --out-root automation_out_tier1
 
@@ -297,7 +299,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: artifacts
-          pattern: MineGame-*
+          pattern: Itaoca-*
           merge-multiple: true
 
       # Deleted and recreated rather than updated in place: recreating drops
@@ -341,7 +343,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: artifacts
-          pattern: MineGame-*
+          pattern: Itaoca-*
           merge-multiple: true
 
       # --notes is prepended to the commit list --generate-notes builds, so the

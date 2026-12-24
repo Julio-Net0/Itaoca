@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.11)
-project(MineGame)
+project(Itaoca)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -30,11 +30,11 @@ endif()
 # hottest loop in the engine. Checked rather than assumed, so a toolchain that
 # cannot do it still produces a working build.
 include(CheckIPOSupported)
-check_ipo_supported(RESULT MINEGAME_IPO_SUPPORTED
-                    OUTPUT MINEGAME_IPO_ERROR
+check_ipo_supported(RESULT ITAOCA_IPO_SUPPORTED
+                    OUTPUT ITAOCA_IPO_ERROR
                     LANGUAGES C)
-if(NOT MINEGAME_IPO_SUPPORTED)
-  message(STATUS "MineGame: link-time optimization unavailable: ${MINEGAME_IPO_ERROR}")
+if(NOT ITAOCA_IPO_SUPPORTED)
+  message(STATUS "Itaoca: link-time optimization unavailable: ${ITAOCA_IPO_ERROR}")
 endif()
 
 # The engine uses pthreads directly (chunk workers, region I/O locks). Linking
@@ -48,14 +48,14 @@ find_package(Threads REQUIRED)
 # the overlay it feeds is already behind F3 and hidden by default, and at the
 # coarse granularity the scopes are placed at its cost is not measurable.
 # Turning it off becomes interesting when the game ships for real.
-option(MINEGAME_PROFILE "Build with frame profiling instrumentation" ON)
+option(ITAOCA_PROFILE "Build with frame profiling instrumentation" ON)
 
 # Off by default: this cross-checks every cell of every chunk snapshot against
 # the live world lookup it replaced, which costs far more than the meshing it
 # guards. It exists to prove the invariant the threaded mesher rests on -- that
 # a snapshot returns exactly what reading the world returned -- and is worth
 # turning on after any change to what the mesher reads.
-option(MINEGAME_SNAPSHOT_VERIFY "Cross-check chunk snapshots against live world reads" OFF)
+option(ITAOCA_SNAPSHOT_VERIFY "Cross-check chunk snapshots against live world reads" OFF)
 
 include(FetchContent)
 FetchContent_Declare(
@@ -75,7 +75,7 @@ set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
 
 FetchContent_MakeAvailable(glfw)
 
-set(MINEGAME_SIM_SOURCES
+set(ITAOCA_SIM_SOURCES
   src/server/server.c
   src/net/protocol.c
   src/net/loopback.c
@@ -136,7 +136,7 @@ add_executable(${PROJECT_NAME}
   src/automation/worldgen_surface.c
   src/automation/worldgen_reef.c
   src/automation/skylight_map.c
-  ${MINEGAME_SIM_SOURCES}
+  ${ITAOCA_SIM_SOURCES}
   src/input/input.c
   src/input/glfw_input.c
   src/platform/glfw_platform.c
@@ -168,7 +168,7 @@ add_executable(${PROJECT_NAME}
   src/third_party/glad/src/gl.c
 )
 
-add_executable(MineGameServer
+add_executable(ItaocaServer
   src/server/server_main.c
   src/server/protocol_selftest.c
   src/server/worldgen_selftest.c
@@ -177,34 +177,34 @@ add_executable(MineGameServer
   src/server/lod_cache_selftest.c
   src/server/light_selftest.c
   src/server/noise_selftest.c
-  ${MINEGAME_SIM_SOURCES}
+  ${ITAOCA_SIM_SOURCES}
 )
 
 # GLFW creates the OpenGL context and GLAD loads its entry points through
 # glfwGetProcAddress, so no OpenGL library is linked directly.
 target_link_libraries(${PROJECT_NAME} glfw Threads::Threads)
-target_link_libraries(MineGameServer Threads::Threads)
+target_link_libraries(ItaocaServer Threads::Threads)
 if(WIN32)
   target_link_libraries(${PROJECT_NAME} psapi)
-  target_link_libraries(MineGameServer psapi)
+  target_link_libraries(ItaocaServer psapi)
 else()
   target_link_libraries(${PROJECT_NAME} m)
-  target_link_libraries(MineGameServer m)
+  target_link_libraries(ItaocaServer m)
 endif()
 
 # Applied to the game targets only, not to GLFW. The cross-TU inlining worth
 # having is within this project's own code; GLFW is called a few times per
 # frame, where inlining buys nothing, and leaving it out avoids its build
 # interacting with LTO under MinGW. Debug keeps full inlining off so it stays debuggable.
-if(MINEGAME_IPO_SUPPORTED AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
+if(ITAOCA_IPO_SUPPORTED AND NOT CMAKE_BUILD_TYPE STREQUAL "Debug")
   set_property(TARGET ${PROJECT_NAME}
                PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
-  set_property(TARGET MineGameServer
+  set_property(TARGET ItaocaServer
                PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 endif()
 
 target_include_directories(${PROJECT_NAME} PUBLIC src src/third_party/glad/include)
-target_include_directories(MineGameServer PUBLIC src)
+target_include_directories(ItaocaServer PUBLIC src)
 
 # Terrain generation and its pure density probe must compute bit-identical
 # floats in different translation units, and client and server must agree on
@@ -213,16 +213,16 @@ target_include_directories(MineGameServer PUBLIC src)
 # is disabled. The x86-64 baseline has no FMA either way; this keeps other
 # targets honest.
 target_compile_options(${PROJECT_NAME} PRIVATE -ffp-contract=off)
-target_compile_options(MineGameServer PRIVATE -ffp-contract=off)
+target_compile_options(ItaocaServer PRIVATE -ffp-contract=off)
 
-if(MINEGAME_PROFILE)
-  target_compile_definitions(${PROJECT_NAME} PRIVATE MINEGAME_PROFILE)
-  target_compile_definitions(MineGameServer PRIVATE MINEGAME_PROFILE)
+if(ITAOCA_PROFILE)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE ITAOCA_PROFILE)
+  target_compile_definitions(ItaocaServer PRIVATE ITAOCA_PROFILE)
 endif()
 
-if(MINEGAME_SNAPSHOT_VERIFY)
-  target_compile_definitions(${PROJECT_NAME} PRIVATE MINEGAME_SNAPSHOT_VERIFY)
-  target_compile_definitions(MineGameServer PRIVATE MINEGAME_SNAPSHOT_VERIFY)
+if(ITAOCA_SNAPSHOT_VERIFY)
+  target_compile_definitions(${PROJECT_NAME} PRIVATE ITAOCA_SNAPSHOT_VERIFY)
+  target_compile_definitions(ItaocaServer PRIVATE ITAOCA_SNAPSHOT_VERIFY)
 endif()
 
 set_source_files_properties(src/platform/os_limits.c PROPERTIES
@@ -245,15 +245,15 @@ endif()
 # copy and shadow the real one; wiping the source-backed subdirectories first
 # keeps them in sync and removes orphans while leaving synced textures intact.
 if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.26")
-  set(MINEGAME_COPY_DIR_CMD copy_directory_if_different)
+  set(ITAOCA_COPY_DIR_CMD copy_directory_if_different)
 else()
-  set(MINEGAME_COPY_DIR_CMD copy_directory)
+  set(ITAOCA_COPY_DIR_CMD copy_directory)
 endif()
 
 # A custom target with no outputs is always out of date, so it runs on every
 # build. A POST_BUILD step only ran when the executable relinked, which left an
 # asset-only change (new block JSON) out of the build tree.
-add_custom_target(minegame_sync_assets ALL
+add_custom_target(itaoca_sync_assets ALL
   COMMAND ${CMAKE_COMMAND} -E rm -rf
           ${CMAKE_CURRENT_BINARY_DIR}/assets/atlas
           ${CMAKE_CURRENT_BINARY_DIR}/assets/biomes
@@ -264,18 +264,18 @@ add_custom_target(minegame_sync_assets ALL
           ${CMAKE_CURRENT_BINARY_DIR}/assets/biome_params.json
   COMMAND ${CMAKE_COMMAND} -E copy_directory
           ${CMAKE_CURRENT_SOURCE_DIR}/assets ${CMAKE_CURRENT_BINARY_DIR}/assets
-  COMMAND ${CMAKE_COMMAND} -E ${MINEGAME_COPY_DIR_CMD}
+  COMMAND ${CMAKE_COMMAND} -E ${ITAOCA_COPY_DIR_CMD}
           ${CMAKE_CURRENT_SOURCE_DIR}/textures/block
           ${CMAKE_CURRENT_BINARY_DIR}/assets/textures/block
-  COMMAND ${CMAKE_COMMAND} -E ${MINEGAME_COPY_DIR_CMD}
+  COMMAND ${CMAKE_COMMAND} -E ${ITAOCA_COPY_DIR_CMD}
           ${CMAKE_CURRENT_SOURCE_DIR}/textures/gui
           ${CMAKE_CURRENT_BINARY_DIR}/assets/textures/gui
-  COMMAND ${CMAKE_COMMAND} -E ${MINEGAME_COPY_DIR_CMD}
+  COMMAND ${CMAKE_COMMAND} -E ${ITAOCA_COPY_DIR_CMD}
           ${CMAKE_CURRENT_SOURCE_DIR}/textures/font
           ${CMAKE_CURRENT_BINARY_DIR}/assets/textures/font
-  COMMAND ${CMAKE_COMMAND} -E ${MINEGAME_COPY_DIR_CMD}
+  COMMAND ${CMAKE_COMMAND} -E ${ITAOCA_COPY_DIR_CMD}
           ${CMAKE_CURRENT_SOURCE_DIR}/textures/external
           ${CMAKE_CURRENT_BINARY_DIR}/assets/textures/external
   COMMENT "Syncing assets and textures to build tree"
   VERBATIM)
-add_dependencies(${PROJECT_NAME} minegame_sync_assets)
+add_dependencies(${PROJECT_NAME} itaoca_sync_assets)

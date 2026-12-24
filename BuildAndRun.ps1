@@ -1,5 +1,5 @@
 $BUILD_DIR = "build"
-$EXECUTABLE = "MineGame.exe"
+$EXECUTABLE = "Itaoca.exe"
 
 # Release is passed explicitly rather than left to the default in CMakeLists.txt,
 # so the build type this script produces is visible here. Release means -O3 with
@@ -8,7 +8,7 @@ $EXECUTABLE = "MineGame.exe"
 #
 # For an unoptimized build with debug info, configure by hand with
 # -DCMAKE_BUILD_TYPE=Debug. To build without the frame profiler, add
-# -DMINEGAME_PROFILE=OFF.
+# -DITAOCA_PROFILE=OFF.
 cmake -S . -B $BUILD_DIR -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
 Write-Host "`n--- Compiling with Ninja ---" -ForegroundColor Cyan

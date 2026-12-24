@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """World load benchmark: compares the load time of two builds, run in pairs.
 
-    python scripts/bench_load.py --base old/build/MineGame.exe --new build/MineGame.exe --hidden
+    python scripts/bench_load.py --base old/build/Itaoca.exe --new build/Itaoca.exe --hidden
     python scripts/bench_load.py --base A --new A --hidden        # A/A run: how much noise to expect
     python scripts/bench_load.py --base A --new B --pairs 20 --poses spawn,reef
     python scripts/bench_load.py --analyse automation_out/bench_load/20260101-120000
@@ -463,8 +463,8 @@ def write_results(root: Path, manifest: dict[str, Any]) -> int:
 def main() -> int:
     repo = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--base", type=Path, help="MineGame executable to compare against.")
-    parser.add_argument("--new", type=Path, help="MineGame executable to judge; may be the same file.")
+    parser.add_argument("--base", type=Path, help="Itaoca executable to compare against.")
+    parser.add_argument("--new", type=Path, help="Itaoca executable to judge; may be the same file.")
     parser.add_argument("--pairs", type=bounded_int(2), default=8,
                         help="Rounds, each one pair per pose (default 8). Keep it even; a few percent need 20 or more.")
     parser.add_argument("--poses", type=parse_poses, default=list(POSES),

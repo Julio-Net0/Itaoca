@@ -96,7 +96,7 @@ typedef struct World {
   // Chunks queued for generation whose completion the main thread has not yet
   // processed. Main thread only.
   int PendingGeneration;
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   // Last answers of the counter-based settle checks, so the walks that verify
   // them run once per transition to settled rather than every frame.
   bool LastGenerationSettled;
@@ -300,7 +300,7 @@ unsigned WorldUnloadedRockFaces(World *WorldVal, int ChunkX, int ChunkY,
 // present, reach, ordering), the bands' at a few radii (inside the world, no
 // duplicate layer, within the slot pool), and the spec's worked windows. Logs
 // the outcome. It resolves the column bounds out to the largest render
-// distance, a few seconds, so it runs as the MineGameServer --test-load-volumes
+// distance, a few seconds, so it runs as the ItaocaServer --test-load-volumes
 // self-test, on a world of its own, and in every build.
 bool WorldCheckLoadVolumes(World *WorldVal);
 

@@ -2,7 +2,7 @@
 # hover an entry for its tooltip, move a block into the hotbar through the
 # player intent, and place it in the world.
 #
-#   build/MineGame.exe --script scripts/inventory.mgs --script-timeout 180
+#   build/Itaoca.exe --script scripts/inventory.mgs --script-timeout 180
 #
 # Each tab is captured over four pages, scrolling five rows at a time. A tab
 # with fewer pages clamps at its last row, so the extra captures repeat it; the

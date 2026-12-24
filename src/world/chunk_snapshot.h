@@ -107,7 +107,7 @@ unsigned char SnapshotLocalBiome(const ChunkSnapshot *Snap, int LocalX,
 unsigned char SnapshotBiomeCell(const ChunkSnapshot *Snap, int CellX, int CellY,
                                 int CellZ, unsigned char Fallback);
 
-#ifdef MINEGAME_SNAPSHOT_VERIFY
+#ifdef ITAOCA_SNAPSHOT_VERIFY
 // Compare every cell the snapshot holds against the live lookup it replaced,
 // returning the number of mismatches and logging the first few.
 //

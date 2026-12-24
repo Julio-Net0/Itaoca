@@ -240,11 +240,11 @@ static void ParseCpuSlowdownValue(const char *ValueStr,
         MIN_CPU_SLOWDOWN, MAX_CPU_SLOWDOWN, ValueStr);
     return;
   }
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   Options->CpuSlowdown = Value;
 #else
   (void)Options;
-  LogWarn("MAIN: --cpu-slowdown requires MINEGAME_PROFILE=ON; ignoring");
+  LogWarn("MAIN: --cpu-slowdown requires ITAOCA_PROFILE=ON; ignoring");
 #endif
 }
 
@@ -659,7 +659,7 @@ void ParseLaunchOptions(int Argc, char **Argv) {
 void PrintLaunchHelp(const char *ProgramName) {
   const char *Name =
       (ProgramName != (const char *)0 && ProgramName[0] != '\0') ? ProgramName
-                                                                 : "MineGame";
+                                                                 : "Itaoca";
   (void)printf(
       "Usage: %s [width height | fullscreen] [options]\n\n"
       "Options:\n"
