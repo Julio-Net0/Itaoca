@@ -1,6 +1,6 @@
 # Group 2 check: the same view drawn normally and in wireframe.
 #
-#   build/MineGame.exe --script scripts/capture.mgs --script-timeout 60
+#   build/Itaoca.exe --script scripts/capture.mgs --script-timeout 60
 #
 # Writes automation_out/spawn.png and automation_out/spawn_wireframe.png.
 

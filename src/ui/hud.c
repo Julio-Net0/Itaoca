@@ -192,7 +192,7 @@ static int DrawDebugLine(UiContext *Ctx, const char *Text, int Y) {
   return Y + FONT_LINE_HEIGHT;
 }
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
 
 // Per-subsystem cost in microseconds, not milliseconds: on a fast machine the
 // whole frame costs a fraction of a millisecond and every subsystem would read
@@ -623,7 +623,7 @@ static void DrawDebugScreen(UiContext *Ctx, Player *PlayerVal, World *WorldVal,
   Y = DrawDebugLine(Ctx, DebugText, Y);
   Y = DrawSimulationDebugLine(Ctx, Y);
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   DrawTimingPanel(Ctx, Y + FONT_LINE_HEIGHT);
 #else
   (void)Y;

@@ -1,7 +1,7 @@
 #!/bin/bash
 
 BUILD_DIR="build"
-EXECUTABLE="MineGame"
+EXECUTABLE="Itaoca"
 
 # Configure CMake.
 #
@@ -12,7 +12,7 @@ EXECUTABLE="MineGame"
 #
 # For an unoptimized build with debug info, configure by hand with
 # -DCMAKE_BUILD_TYPE=Debug. To build without the frame profiler, add
-# -DMINEGAME_PROFILE=OFF.
+# -DITAOCA_PROFILE=OFF.
 cmake -S . -B "$BUILD_DIR" -G "Ninja" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 
 # Print the message in cyan (\e[36m) and reset the colour (\e[0m)

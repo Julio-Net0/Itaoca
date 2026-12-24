@@ -174,7 +174,7 @@ typedef struct {
 
 void RendererGetMeshVertexTotals(MeshVertexTotals *Out);
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
 // Recounts the loaded chunks owning a mesh and checks that each is in the
 // renderer's renderable set exactly once. Logs the outcome.
 bool RendererCheckRenderableSet(World *WorldVal);

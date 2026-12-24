@@ -1,6 +1,6 @@
 # Group 3 check: wait for the world instead of guessing at a frame count.
 #
-#   build/MineGame.exe --script scripts/loaded.mgs --script-timeout 120
+#   build/Itaoca.exe --script scripts/loaded.mgs --script-timeout 120
 #
 # Writes automation_out/far.png and automation_out/far.json. The same script
 # should produce the same fully meshed view on a fast and a slow machine, which

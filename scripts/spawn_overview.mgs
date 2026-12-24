@@ -1,7 +1,7 @@
 # Automated overview of the spawn area.
 #
 # Run from the repository root:
-#   ./build/MineGame.exe --script scripts/spawn_overview.mgs
+#   ./build/Itaoca.exe --script scripts/spawn_overview.mgs
 #
 # Writes automation_out/spawn.png, automation_out/spawn_wireframe.png,
 # automation_out/spawn.json, and automation_out/run.log without modifying world/.

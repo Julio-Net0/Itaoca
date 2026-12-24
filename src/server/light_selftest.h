@@ -5,7 +5,7 @@
 
 #include <stdbool.h>
 
-// Sky light engine self-test (MineGameServer --test-light): hand-built scenes
+// Sky light engine self-test (ItaocaServer --test-light): hand-built scenes
 // checked cell by cell against an independent reference solver (open sky,
 // roofs and overhangs across chunk borders, a tree canopy, deep water),
 // incremental edits and evictions against fresh relights, snapshot capture

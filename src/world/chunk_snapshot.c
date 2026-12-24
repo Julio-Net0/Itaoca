@@ -3,7 +3,7 @@
 #include "world/sky_light.h"
 #include "world/world.h"
 
-#ifdef MINEGAME_SNAPSHOT_VERIFY
+#ifdef ITAOCA_SNAPSHOT_VERIFY
 #include "core/log.h"
 #endif
 
@@ -306,7 +306,7 @@ unsigned char SnapshotLocalBiome(const ChunkSnapshot *Snap, int LocalX,
                          [CellZ + SNAPSHOT_BIOME_MARGIN];
 }
 
-#ifdef MINEGAME_SNAPSHOT_VERIFY
+#ifdef ITAOCA_SNAPSHOT_VERIFY
 
 enum {
   VERIFY_MAX_REPORTED = 8

@@ -509,7 +509,7 @@ static const LoadVolume *GetLoadVolume(World *WorldVal, Vec3 Center,
                          RenderDist);
 }
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
 static bool WindowIsValid(const LoadVolume *Volume, int Vertical) {
   if (Volume->LayerCount > (2 * Vertical) + 1) { return false; }
   int NearSeen = 0;
@@ -675,7 +675,7 @@ void InitWorld(World *WorldVal){
   WorldVal->HasLoadedOnce = false;
   WorldVal->LastLoadAllCreated = false;
   WorldVal->PendingGeneration = 0;
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   WorldVal->LastGenerationSettled = false;
   WorldVal->LastSettled = false;
 #endif
@@ -2145,7 +2145,7 @@ static bool LastLoadMatches(const World *WorldVal, Vec3 Center, int RenderDist) 
          WorldVal->LastLoadRenderDist == ClampRenderDistance(RenderDist);
 }
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
 // The volume walk the counters replaced, kept to verify them. After a complete
 // load it also verifies the loaded set is the volume and nothing else, which
 // is what the full load path guarantees and the incremental one must match.
@@ -2187,7 +2187,7 @@ bool WorldIsGenerationSettled(World *WorldVal, Vec3 Center, int RenderDist) {
                  WorldVal->LastLoadAllCreated &&
                  WorldVal->PendingGeneration == 0;
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   if (Settled && !WorldVal->LastGenerationSettled) {
     if (WalkGenerationSettled(WorldVal, Center, RenderDist)) {
       LogInfo("WORLD: generation settle counters agree with the volume walk");
@@ -2218,7 +2218,7 @@ bool WorldIsSettled(World *WorldVal, Vec3 Center, int RenderDist) {
   // after the last chunk went clean.
   bool Settled = WorldVal->CandidateCount == 0;
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   if (Settled && !WorldVal->LastSettled) {
     int Missed = 0;
     for (int IdxI = 0; IdxI < WorldVal->ChunkCount; IdxI++) {

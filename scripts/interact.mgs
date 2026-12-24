@@ -1,6 +1,6 @@
 # Group 4 check: synthetic input through the real simulation.
 #
-#   build/MineGame.exe --script scripts/interact.mgs --script-timeout 180
+#   build/Itaoca.exe --script scripts/interact.mgs --script-timeout 180
 #
 # Walks, falls, breaks and places, dumping state around each step. Every dump
 # is a number to compare, which is what makes this checkable without looking at

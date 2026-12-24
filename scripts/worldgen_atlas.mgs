@@ -2,9 +2,9 @@
 # samplers (preliminary surface and surface biome; no 3D density). Run once per
 # fixed seed:
 #
-#   build/MineGame.exe --script scripts/worldgen_atlas.mgs --seed 16412814131703521744 --script-out automation_out/atlas_s1 --hidden
-#   build/MineGame.exe --script scripts/worldgen_atlas.mgs --seed 1 --script-out automation_out/atlas_s2 --hidden
-#   build/MineGame.exe --script scripts/worldgen_atlas.mgs --seed 20261201 --script-out automation_out/atlas_s3 --hidden
+#   build/Itaoca.exe --script scripts/worldgen_atlas.mgs --seed 16412814131703521744 --script-out automation_out/atlas_s1 --hidden
+#   build/Itaoca.exe --script scripts/worldgen_atlas.mgs --seed 1 --script-out automation_out/atlas_s2 --hidden
+#   build/Itaoca.exe --script scripts/worldgen_atlas.mgs --seed 20261201 --script-out automation_out/atlas_s3 --hidden
 #
 # Each pass writes <name>_mask.png, <name>_relief.png, <name>_rugged.png
 # (ruggedness over land, mountain belts outlined at 0.5), <name>_biome.png

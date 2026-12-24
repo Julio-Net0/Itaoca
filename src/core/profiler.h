@@ -108,7 +108,7 @@ bool IsProfileScopeCpuBound(ProfileScope Scope);
 // time. Such a scope must not be added to its parent when summing a frame.
 bool IsProfileScopeNested(ProfileScope Scope);
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
 
 // Stretch every CPU-bound scope by Factor (in [1.0, 16.0]) by busy-waiting at
 // the end of the scope before recording. Must be set once before worker threads

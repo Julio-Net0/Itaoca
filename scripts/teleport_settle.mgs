@@ -1,7 +1,7 @@
 # Teleport latency: how long the vicinity takes to mesh after a jump into
 # unloaded terrain, against how long the whole load takes.
 #
-#   build/MineGame.exe --script scripts/teleport_settle.mgs --render-distance 64
+#   build/Itaoca.exe --script scripts/teleport_settle.mgs --render-distance 64
 #
 # run.log reports the frames and ticks at which the R<=2 vicinity was meshed
 # ("vicinity R<=2 meshed after ...") and at which the world settled. Writes

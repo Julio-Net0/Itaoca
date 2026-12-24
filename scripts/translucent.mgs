@@ -1,6 +1,6 @@
 # Translucent geometry check: open ocean and glass over water.
 #
-#   build/MineGame.exe --script scripts/translucent.mgs --script-timeout 300
+#   build/Itaoca.exe --script scripts/translucent.mgs --script-timeout 300
 #
 # Writes automation_out/ocean_down.png, ocean_shallow.png, ocean_wireframe.png,
 # glass_water.png and their .json dumps. meshVertices.translucent in the dumps

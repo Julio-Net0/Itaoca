@@ -10,8 +10,8 @@ cmake_install.cmake
 compile_commands.json
 *.cmake
 
-MineGame
-MineGame.exe
+Itaoca
+Itaoca.exe
 *.pdb
 *.ilk
 

@@ -1776,7 +1776,7 @@ static void ScriptAddChunksJson(cJSON *Root, const ScriptContext *Ctx) {
   }
 }
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
 static void ScriptAddScopeJson(cJSON *Parent, const char *Name,
                                const ProfileStats *Stats) {
   cJSON *Node = cJSON_CreateObject();
@@ -1903,7 +1903,7 @@ static bool ScriptWriteState(const ScriptContext *Ctx, const char *Name,
   ScriptAddInventoryJson(Root);
   ScriptAddRenderJson(Root);
   ScriptAddLodJson(Root);
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   ScriptAddProfilerJson(Root);
 #endif
 
@@ -2054,7 +2054,7 @@ static bool ScriptIsWaiting(const ScriptContext *Ctx) {
               ScriptWaitElapsedMs(State));
     break;
   case SCRIPT_WAIT_PROFILE:
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
     if (ProfilerIsCapturing()) {
       return true;
     }

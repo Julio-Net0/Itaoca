@@ -292,7 +292,7 @@ static OpaqueLayerMask GetChunkOpaqueLayers(const Chunk *ChunkVal) {
     return (Slot < 0) ? OPAQUE_LAYERS_NONE : GetChunkVisibilityTable()->Layers[Slot];
 }
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
 void RendererLogVisibilityStats(const World *WorldVal) {
     const ChunkVisibilityTable *Table = GetChunkVisibilityTable();
     int Unknown = 0;
@@ -834,7 +834,7 @@ void RendererGetOccluderRunStats(World *WorldVal, OccluderRunStats *Out) {
     *Out = Stats;
 }
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
 static const Chunk *RecordChunk(const RenderableRecord *Rec) {
     return GetChunkVisibilityTable()->Base + Rec->Slot;
 }
@@ -1129,7 +1129,7 @@ int RendererQueueMeshJob(World *WorldVal, Chunk *ChunkVal) {
         CaptureChunkSnapshot(WorldVal, ChunkVal, &Job->Snapshot);
         PROFILE_END(SnapshotStart, PROFILE_MESH_SNAPSHOT);
 
-#ifdef MINEGAME_SNAPSHOT_VERIFY
+#ifdef ITAOCA_SNAPSHOT_VERIFY
         {
           int Mismatches = VerifyChunkSnapshot(WorldVal, ChunkVal, &Job->Snapshot);
           if (Mismatches > 0) {

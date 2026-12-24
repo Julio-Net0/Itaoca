@@ -195,7 +195,7 @@ void PlatformInit(const PlatformWindowDesc *Desc) {
   State->Window = CreateWindowWithContext(Desc, Width, Height);
   if (State->Window == NULL) {
     FailInit("could not create a window with an OpenGL 3.3 core context; "
-             "MineGame requires OpenGL 3.3");
+             "Itaoca requires OpenGL 3.3");
   }
 
   glfwMakeContextCurrent(State->Window);
@@ -203,7 +203,7 @@ void PlatformInit(const PlatformWindowDesc *Desc) {
   if (Version == 0 || GLAD_VERSION_MAJOR(Version) < GL_REQUIRED_MAJOR ||
       (GLAD_VERSION_MAJOR(Version) == GL_REQUIRED_MAJOR &&
        GLAD_VERSION_MINOR(Version) < GL_REQUIRED_MINOR)) {
-    FailInit("the OpenGL context does not provide OpenGL 3.3; MineGame "
+    FailInit("the OpenGL context does not provide OpenGL 3.3; Itaoca "
              "requires OpenGL 3.3");
   }
   State->Context.Major =

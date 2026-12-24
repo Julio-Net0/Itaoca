@@ -96,7 +96,7 @@ typedef struct World {
   // Chunks queued for generation whose completion the main thread has not yet
   // processed. Main thread only.
   int PendingGeneration;
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   // Last answers of the counter-based settle checks, so the walks that verify
   // them run once per transition to settled rather than every frame.
   bool LastGenerationSettled;
@@ -295,7 +295,7 @@ bool WorldIsUnloadedSky(World *WorldVal, int ChunkX, int ChunkY, int ChunkZ);
 unsigned WorldUnloadedRockFaces(World *WorldVal, int ChunkX, int ChunkY,
                                 int ChunkZ);
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
 // Sweeps the load volume over chunk Y -40..70 and every render distance and
 // checks the window's invariants (layer budget, the centre and its neighbours
 // present, reach, ordering), the bands' at a few radii (inside the world, no

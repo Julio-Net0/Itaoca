@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Automated end-to-end regression suite runner for MineGame."""
+"""Automated end-to-end regression suite runner for Itaoca."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 EXPECTED_WIDTH = 1280
 EXPECTED_HEIGHT = 720
 EXPECTED_SEED = "16412814131703521744"
-# Number of "PROTOCOL_TEST: ok" lines MineGameServer --test-protocol logs; a
+# Number of "PROTOCOL_TEST: ok" lines ItaocaServer --test-protocol logs; a
 # mismatch means a check was silently skipped or added without updating this.
 EXPECTED_PROTOCOL_CHECKS = 38
 # Buffers per dense pool slab; keep in sync with src/world/dense_pool.h.
@@ -1730,36 +1730,36 @@ SCENARIOS: tuple[tuple[str, str, Verifier, int], ...] = (
 
 def find_default_binary(repo_root: Path) -> Path:
     candidates = (
-        repo_root / "build" / "MineGame.exe",
-        repo_root / "build" / "MineGame",
-        repo_root / "dist" / "MineGame-linux-x86_64" / "MineGame",
-        repo_root / "dist" / "MineGame-windows-x86_64" / "MineGame.exe",
+        repo_root / "build" / "Itaoca.exe",
+        repo_root / "build" / "Itaoca",
+        repo_root / "dist" / "Itaoca-linux-x86_64" / "Itaoca",
+        repo_root / "dist" / "Itaoca-windows-x86_64" / "Itaoca.exe",
     )
     for candidate in candidates:
         if candidate.is_file():
             return candidate
     raise FileNotFoundError(
-        "could not locate MineGame binary; pass --binary <path> or build the project first"
+        "could not locate Itaoca binary; pass --binary <path> or build the project first"
     )
 
 
 def find_server_binary(client_binary: Path, repo_root: Path) -> Path:
-    sibling_names = ("MineGameServer.exe", "MineGameServer")
+    sibling_names = ("ItaocaServer.exe", "ItaocaServer")
     for name in sibling_names:
         sibling = client_binary.parent / name
         if sibling.is_file():
             return sibling
     candidates = (
-        repo_root / "build" / "MineGameServer.exe",
-        repo_root / "build" / "MineGameServer",
-        repo_root / "dist" / "MineGame-linux-x86_64" / "MineGameServer",
-        repo_root / "dist" / "MineGame-windows-x86_64" / "MineGameServer.exe",
+        repo_root / "build" / "ItaocaServer.exe",
+        repo_root / "build" / "ItaocaServer",
+        repo_root / "dist" / "Itaoca-linux-x86_64" / "ItaocaServer",
+        repo_root / "dist" / "Itaoca-windows-x86_64" / "ItaocaServer.exe",
     )
     for candidate in candidates:
         if candidate.is_file():
             return candidate
     raise FileNotFoundError(
-        "could not locate MineGameServer binary; build the project first"
+        "could not locate ItaocaServer binary; build the project first"
     )
 
 
@@ -1839,7 +1839,7 @@ def run_server_selftest(
     flag: str,
     marker: str,
 ) -> tuple[float, str]:
-    """Runs MineGameServer with a self-test flag and checks its PASS/FAIL lines."""
+    """Runs ItaocaServer with a self-test flag and checks its PASS/FAIL lines."""
     out_dir = out_root / name
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -1906,20 +1906,20 @@ def run_server_worldgen_scenario(
 
 
 def add_window_arguments(parser: argparse.ArgumentParser) -> None:
-    """--hidden and --monitor, forwarded to MineGame so a run does not take the
+    """--hidden and --monitor, forwarded to Itaoca so a run does not take the
     screen or keyboard focus away from whoever is using the machine."""
     placement = parser.add_mutually_exclusive_group()
     placement.add_argument(
         "--hidden",
         action="store_true",
-        help="Run MineGame with an invisible, unfocused window (screenshots are unaffected).",
+        help="Run Itaoca with an invisible, unfocused window (screenshots are unaffected).",
     )
     placement.add_argument(
         "--monitor",
         type=int,
         default=None,
         metavar="N",
-        help="Open MineGame's window on monitor N (1-based) without taking keyboard focus.",
+        help="Open Itaoca's window on monitor N (1-based) without taking keyboard focus.",
     )
 
 
@@ -2007,7 +2007,7 @@ def main() -> int:
         "--binary",
         type=Path,
         default=None,
-        help="Path to the compiled MineGame executable (auto-detected if omitted).",
+        help="Path to the compiled Itaoca executable (auto-detected if omitted).",
     )
     parser.add_argument(
         "--out-root",
@@ -2026,8 +2026,8 @@ def main() -> int:
         type=int,
         default=None,
         help=(
-            f"Render distance in [{MIN_RENDER_DISTANCE}, {MAX_RENDER_DISTANCE}] forwarded to MineGame and "
-            f"MineGameServer. Omit to check the engine default ({DEFAULT_RENDER_DISTANCE})."
+            f"Render distance in [{MIN_RENDER_DISTANCE}, {MAX_RENDER_DISTANCE}] forwarded to Itaoca and "
+            f"ItaocaServer. Omit to check the engine default ({DEFAULT_RENDER_DISTANCE})."
         ),
     )
     golden = parser.add_mutually_exclusive_group()
@@ -2059,20 +2059,20 @@ def main() -> int:
         type=int,
         choices=(0, 1, 2),
         default=None,
-        help="Render tier cap forwarded to MineGame as --gl-tier. Omit to let the engine choose.",
+        help="Render tier cap forwarded to Itaoca as --gl-tier. Omit to let the engine choose.",
     )
     parser.add_argument(
         "--gl-max",
         choices=("3.3", "4.3"),
         default=None,
-        help="OpenGL version cap forwarded to MineGame as --gl-max (applied before --gl-tier).",
+        help="OpenGL version cap forwarded to Itaoca as --gl-max (applied before --gl-tier).",
     )
     parser.add_argument(
         "--lod-gen",
         choices=("on", "off"),
         default=None,
         help=(
-            "Synthetic LOD terrain, forwarded to MineGame as --lod-gen. Defaults to off with "
+            "Synthetic LOD terrain, forwarded to Itaoca as --lod-gen. Defaults to off with "
             "--golden/--golden-capture (the golden suites hold only LOD built from real chunks) "
             "and to the engine's default otherwise."
         ),

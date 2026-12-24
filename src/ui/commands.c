@@ -49,7 +49,7 @@ static void CommandLocate(const char *Args, CommandContext *Ctx);
 static void CommandGuiScale(const char *Args, CommandContext *Ctx);
 static void CommandFillChat(const char *Args, CommandContext *Ctx);
 static void CommandLod(const char *Args, CommandContext *Ctx);
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
 static void CommandProfile(const char *Args, CommandContext *Ctx);
 #endif
 
@@ -88,7 +88,7 @@ static const CommandInfo AVAILABLECOMMANDS[] = {
      "<low|medium|high> | fog <on|off>]",
      "Shows or changes the distant LOD terrain (needs an OpenGL 4.3 device)",
      CommandLod},
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
     {"/profile", "Use: /profile <start [seconds] | stop | dump | reset>",
      "Streams per-frame timings to CSV, dumps the window, or resets it",
      CommandProfile},
@@ -285,7 +285,7 @@ static void CommandPos(const char *Args, CommandContext *Ctx) {
   ReturnCommand(Ctx->Chat, LOG_LEVEL_INFO, Msg);
 }
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
 // A capture longer than this is almost certainly a typo in the duration.
 #define PROFILE_MAX_TIMED_SECONDS 600.0F
 
@@ -1263,7 +1263,7 @@ bool CommandHandler(char *Command, ChatState *Chat, GameCamera *Camera,
 }
 
 void PollCommandEvents(ChatState *Chat) {
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   int Frames = 0;
   if (ProfilerConsumeTimedStop(&Frames)) {
     char Msg[MSG_BUFFER_SIZE];
@@ -1393,7 +1393,7 @@ int CommandAutocomplete(const char *Buffer, int CursorPos, char *OutCompleted,
            Idx++) {
         Candidates[CandidateCount++] = GuiScales[Idx];
       }
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
     } else if (CompareString(FirstToken, "/profile") == 0) {
       static const char *ProfileSubcommands[] = {"start", "stop", "dump",
                                                  "reset"};

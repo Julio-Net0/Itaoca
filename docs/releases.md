@@ -14,8 +14,8 @@ Every push to `master` is built for Linux and Windows by GitHub Actions and publ
 
 The nightly release is deleted and recreated on each successful build, always under the same tag. That keeps its download links identical forever, so they can be bookmarked or linked from anywhere:
 
-- `https://github.com/Julio-Net0/MineGame/releases/download/nightly/MineGame-linux-x86_64.zip`
-- `https://github.com/Julio-Net0/MineGame/releases/download/nightly/MineGame-windows-x86_64.zip`
+- `https://github.com/Julio-Net0/Itaoca/releases/download/nightly/Itaoca-linux-x86_64.zip`
+- `https://github.com/Julio-Net0/Itaoca/releases/download/nightly/Itaoca-windows-x86_64.zip`
 
 It is flagged as a pre-release on purpose: GitHub then keeps its **Latest release** badge pointing at the newest `v*` tag, so a first-time visitor lands on a curated build rather than on whatever was committed an hour ago.
 
@@ -26,8 +26,8 @@ Recreating rather than updating in place also means an asset whose name changed 
 Each archive holds a single top-level folder containing the executable and its `assets/` directory:
 
 ```
-MineGame-linux-x86_64/
-├── MineGame          (or MineGame.exe on Windows)
+Itaoca-linux-x86_64/
+├── Itaoca          (or Itaoca.exe on Windows)
 └── assets/
     ├── atlas/
     ├── biomes/

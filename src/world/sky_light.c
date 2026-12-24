@@ -917,7 +917,7 @@ static bool CanLight(World *WorldVal, const Chunk *ChunkVal) {
 
 static void RecordTime(double Start, double *Total) {
   *Total += OsGetTimeSeconds() - Start;
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
   ProfilerRecord(PROFILE_SKY_LIGHT, Start);
 #endif
 }

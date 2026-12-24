@@ -157,7 +157,7 @@ const char *GetProfileScopeName(ProfileScope Scope) {
   return SCOPE_NAMES[Scope];
 }
 
-#ifdef MINEGAME_PROFILE
+#ifdef ITAOCA_PROFILE
 
 enum {
   // 1% of the window has to be more than one frame for a 1% low to be a
