@@ -6,6 +6,7 @@
 #include "world/worldgen_strata.h"
 #include <limits.h>
 #include <math.h>
+#include <stddef.h>
 
 static int FloorToMultiple(int Value, int Step) {
   int Quotient = Value / Step;

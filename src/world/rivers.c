@@ -664,8 +664,8 @@ static NodeRecord NodeNatural(int CellX, int CellZ, uint64_t Seed) {
     return Record;
   }
   Record = NodeBasic(CellX, CellZ, Seed);
-  Record.Natural = Record.Ocean ? (int16_t)NO_DIRECTION
-                                : (int16_t)NaturalFlow(&Record, Seed);
+  int Flow = Record.Ocean ? NO_DIRECTION : NaturalFlow(&Record, Seed);
+  Record.Natural = (int16_t)Flow;
   Record.Have |= STAGE_NATURAL;
   NodeStore(&Record);
   return Record;

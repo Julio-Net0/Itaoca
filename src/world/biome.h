@@ -146,8 +146,6 @@ typedef struct {
   // Replaces the surface, underwater, and subsurface blocks where the terrain
   // is steep; -1 when the biome declares none.
   int SteepBlockId;
-  // Sea-level ocean water in this biome is ice.
-  bool FrozenWater;
   // Optional flora set: weighted kinds scattered on this biome's surface by the
   // feature pass. FloraCount 0 leaves the biome bare. FloraDensity is the
   // fraction of eligible surface columns that receive flora, in [0, 1].
@@ -174,7 +172,6 @@ typedef struct {
   // candidate column grows a tree with chance ForestDensity, on the rest with
   // ClearingDensity. Without them (HasForest false) the trees keep their
   // weight share of StructureDensity everywhere.
-  bool HasForest;
   float ForestShare;
   float ForestDensity;
   float ClearingDensity;
@@ -187,8 +184,6 @@ typedef struct {
   // Optional surface patches (world/surface_rules.h), in declaration order.
   BiomeSurfacePatch Patches[MAX_BIOME_SURFACE_PATCHES];
   int PatchCount;
-  // The patches also replace the top block of the floor under water.
-  bool UnderwaterPatches;
   // Optional underwater flora (world/feature.h): submerged kinds grown into
   // the water cell above floor blocks under at least UnderwaterFloraMinDepth
   // blocks of water, on UnderwaterFloraDensity of those columns.
@@ -201,6 +196,13 @@ typedef struct {
   // for a biome that competes in the nearest-range selection itself.
   int ParentIds[MAX_BIOME_PARENTS];
   int ParentCount;
+  // The flags sit together so they do not pad the struct.
+  // Sea-level ocean water in this biome is ice.
+  bool FrozenWater;
+  // The definition has the forest keys.
+  bool HasForest;
+  // The patches also replace the top block of the floor under water.
+  bool UnderwaterPatches;
   char Name[MAX_BIOME_NAME_SIZE];
   // Optional grouping for tools and coverage checks ("ocean", "coast",
   // "lowland", "highland", "peak", "water", "underground"); empty when
