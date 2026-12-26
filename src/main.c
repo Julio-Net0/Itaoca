@@ -34,7 +34,6 @@
 #include "render/lod_renderer.h"
 #include "render/lod_settings.h"
 #include "render/renderer.h"
-#include "server/server.h"
 #include "core/launch_options.h"
 #include "core/log.h"
 #include "core/noise.h"
@@ -81,6 +80,10 @@
 // jobs on the main thread; always queues at least one job so loading progresses.
 #define QUEUE_MESH_BUDGET_MS 1.0
 #define QUEUE_MESH_BUDGET_SECONDS (QUEUE_MESH_BUDGET_MS / 1000.0)
+// Per-frame wall-clock budget for reacting to finished chunks, sky light
+// included; nearest first, so what is left waits farthest from the player.
+#define GENERATION_EVENT_BUDGET_MS 4.0
+#define GENERATION_EVENT_BUDGET_SECONDS (GENERATION_EVENT_BUDGET_MS / 1000.0)
 
 // Hard ceiling on chunk meshes built (and GPU-uploaded) in a single frame, kept
 // alongside the time budget rather than replaced by it. The two bound different
@@ -692,12 +695,6 @@ int main(int Argc, char **Argv) {
 
       PendingInput = ClearPlayerInputEdges(PendingInput);
 
-      // Neighbour-dirty bookkeeping stays tick-paced: it reacts to terrain the
-      // workers finished, which is simulation state, and running it per frame
-      // would repeat a full chunk scan for nothing. Mesh building runs after the
-      // tick loop instead — see below.
-      ServerUpdateWorldChunks(WorldVal);
-
       Accumulator -= TICK_DT;
       Ticks++;
     }
@@ -705,6 +702,13 @@ int main(int Argc, char **Argv) {
       Accumulator = 0.0F;
     }
     ScriptRecordTicks(Ticks);
+
+    // Once per frame, as mesh building is: the chunks the workers finished are
+    // lit and their neighbours marked dirty within a budget, so a burst of
+    // completions after a teleport spreads over frames instead of stalling one.
+    PROFILE_BEGIN(EventsStart);
+    WorldProcessGenerationEventsBudget(WorldVal, GENERATION_EVENT_BUDGET_SECONDS);
+    PROFILE_END(EventsStart, PROFILE_CHUNK_EVENTS);
 
     // Once per frame, after the ticks so it sees this frame's bookkeeping.
     // Queueing costs the frame only the snapshot captures; the mask scanning

@@ -50,6 +50,13 @@ typedef struct {
   bool TopStale;
 } LoadedColumn;
 
+// A completion the budgeted drain has not handled yet. Key orders the heap:
+// nearest column to the load centre first, then its top layer first.
+typedef struct {
+  int64_t Key;
+  int Slot;
+} PendingCompletion;
+
 // Invoked by SetBlockInWorld after a loaded block's ID actually changes.
 // Terrain generation writes chunks directly and never triggers it.
 typedef void (*BlockChangeCallback)(void *UserData, int BlockX, int BlockY,
@@ -146,6 +153,17 @@ typedef struct World {
   int DeferredEvictionCount;
   int DeferredEvictionCapacity;
   bool DeferredEvictionOverflow;
+  // Completions the budgeted drain left for a later call, a min-heap on Key.
+  // An entry is checked against its slot's flags when it is taken, so one
+  // whose chunk was evicted, or already handled, is dropped. Main thread only.
+  PendingCompletion *PendingHeap;
+  int PendingHeapCount;
+  int PendingHeapCapacity;
+  // The load centre the keys were computed against.
+  int PendingKeyX;
+  int PendingKeyZ;
+  // Set once the first load has been handled in full; never cleared.
+  bool FirstLoadDrained;
 } World;
 
 typedef struct {
@@ -210,6 +228,12 @@ bool WorldEvictChunk(World *WorldVal, int ChunkX, int ChunkY, int ChunkZ);
 // Tick step: reacts to the chunks the workers finished generating since the
 // last call by marking their neighbours dirty. Costs nothing when none did.
 void WorldProcessGenerationEvents(World *WorldVal);
+
+// The same, spread over calls: handles the completions nearest the load
+// centre first, at least a quarter of the backlog and then until BudgetSeconds
+// have passed, and keeps the rest for the next call.
+// Unlimited until the first load has been handled in full.
+void WorldProcessGenerationEventsBudget(World *WorldVal, double BudgetSeconds);
 
 // Mesh-candidate iteration, nearest bucket first. Pass -1 to get the first
 // candidate; returns -1 past the last. Fetch the next slot before removing the

@@ -6,6 +6,7 @@
 #include "persistence/world_save.h"
 #include "core/profiler.h"
 #include "core/log.h"
+#include "platform/os_time.h"
 #include "world/worldgen_strata.h"
 #include <limits.h>
 #include <math.h>
@@ -702,6 +703,12 @@ void InitWorld(World *WorldVal){
   WorldVal->DeferredEvictionCount = 0;
   WorldVal->DeferredEvictionCapacity = 0;
   WorldVal->DeferredEvictionOverflow = false;
+  WorldVal->PendingHeap = (PendingCompletion *)0;
+  WorldVal->PendingHeapCount = 0;
+  WorldVal->PendingHeapCapacity = 0;
+  WorldVal->PendingKeyX = 0;
+  WorldVal->PendingKeyZ = 0;
+  WorldVal->FirstLoadDrained = false;
 }
 
 void DestroyWorld(World *WorldVal) {
@@ -720,6 +727,10 @@ void DestroyWorld(World *WorldVal) {
   WorldVal->DeferredEvictionCount = 0;
   WorldVal->DeferredEvictionCapacity = 0;
   WorldVal->DeferredEvictionOverflow = false;
+  free(WorldVal->PendingHeap);
+  WorldVal->PendingHeap = (PendingCompletion *)0;
+  WorldVal->PendingHeapCount = 0;
+  WorldVal->PendingHeapCapacity = 0;
 }
 
 void WorldSetChunkEvictCallback(World *WorldVal, ChunkEvictCallback Callback) {
@@ -2117,32 +2128,186 @@ bool WorldEvictChunk(World *WorldVal, int ChunkX, int ChunkY, int ChunkZ) {
   return TryEvictChunk(WorldVal, (int)(ChunkVal - WorldVal->Chunks), true);
 }
 
-void WorldProcessGenerationEvents(World *WorldVal) {
+// The budgeted drain takes at least this share of its backlog per call, so a
+// backlog is gone within a few calls however slow a chunk is to light.
+enum {
+  GENERATION_EVENT_FLOOR_SHARE = 4,
+  PENDING_HEAP_INITIAL = 1024,
+  COMPLETION_KEY_LAYER_BITS = 16
+};
+
+static bool IsLiveCompletion(const World *WorldVal, int Slot) {
+  const Chunk *ChunkVal = &WorldVal->Chunks[Slot];
+  return WorldVal->SlotInUse[Slot] && ChunkVal->IsGenerated &&
+         ChunkVal->TerrainJustGenerated;
+}
+
+static int64_t CompletionKey(const World *WorldVal, int Slot) {
+  const Chunk *ChunkVal = &WorldVal->Chunks[Slot];
+  int64_t Dx = (int64_t)ChunkVal->ChunkX - WorldVal->PendingKeyX;
+  int64_t Dz = (int64_t)ChunkVal->ChunkZ - WorldVal->PendingKeyZ;
+  return (((Dx * Dx) + (Dz * Dz)) << COMPLETION_KEY_LAYER_BITS) +
+         (INT16_MAX - ChunkVal->ChunkY);
+}
+
+static void PendingSiftDown(PendingCompletion *Heap, int Count, int Idx) {
+  PendingCompletion Item = Heap[Idx];
+  for (;;) {
+    int Child = (2 * Idx) + 1;
+    if (Child >= Count) {
+      break;
+    }
+    if (Child + 1 < Count && Heap[Child + 1].Key < Heap[Child].Key) {
+      Child++;
+    }
+    if (Heap[Child].Key >= Item.Key) {
+      break;
+    }
+    Heap[Idx] = Heap[Child];
+    Idx = Child;
+  }
+  Heap[Idx] = Item;
+}
+
+static bool PendingPush(World *WorldVal, int Slot) {
+  if (WorldVal->PendingHeapCount == WorldVal->PendingHeapCapacity) {
+    int Capacity = (WorldVal->PendingHeapCapacity > 0)
+                       ? WorldVal->PendingHeapCapacity * 2
+                       : PENDING_HEAP_INITIAL;
+    PendingCompletion *Grown = (PendingCompletion *)realloc(
+        WorldVal->PendingHeap, sizeof(PendingCompletion) * (size_t)Capacity);
+    if (Grown == (PendingCompletion *)0) {
+      return false;
+    }
+    WorldVal->PendingHeap = Grown;
+    WorldVal->PendingHeapCapacity = Capacity;
+  }
+  PendingCompletion *Heap = WorldVal->PendingHeap;
+  PendingCompletion Item = {CompletionKey(WorldVal, Slot), Slot};
+  int Idx = WorldVal->PendingHeapCount++;
+  while (Idx > 0 && Heap[(Idx - 1) / 2].Key > Item.Key) {
+    Heap[Idx] = Heap[(Idx - 1) / 2];
+    Idx = (Idx - 1) / 2;
+  }
+  Heap[Idx] = Item;
+  return true;
+}
+
+// Keys follow the load centre: on a move every waiting entry is keyed again,
+// and the stale ones are dropped on the way.
+static void PendingRekey(World *WorldVal) {
+  if (WorldVal->PendingKeyX == WorldVal->LastLoadChunkX &&
+      WorldVal->PendingKeyZ == WorldVal->LastLoadChunkZ) {
+    return;
+  }
+  WorldVal->PendingKeyX = WorldVal->LastLoadChunkX;
+  WorldVal->PendingKeyZ = WorldVal->LastLoadChunkZ;
+  PendingCompletion *Heap = WorldVal->PendingHeap;
+  int Kept = 0;
+  for (int Idx = 0; Idx < WorldVal->PendingHeapCount; Idx++) {
+    if (IsLiveCompletion(WorldVal, Heap[Idx].Slot)) {
+      Heap[Kept].Slot = Heap[Idx].Slot;
+      Heap[Kept].Key = CompletionKey(WorldVal, Heap[Idx].Slot);
+      Kept++;
+    }
+  }
+  WorldVal->PendingHeapCount = Kept;
+  for (int Idx = (Kept / 2) - 1; Idx >= 0; Idx--) {
+    PendingSiftDown(Heap, Kept, Idx);
+  }
+}
+
+static void PendingShrinkIfEmpty(World *WorldVal) {
+  if (WorldVal->PendingHeapCount > 0 ||
+      WorldVal->PendingHeapCapacity <= PENDING_HEAP_INITIAL) {
+    return;
+  }
+  free(WorldVal->PendingHeap);
+  WorldVal->PendingHeap = (PendingCompletion *)0;
+  WorldVal->PendingHeapCapacity = 0;
+}
+
+static void DrainGenerationEvents(World *WorldVal, double BudgetSeconds) {
   // Static: sized for every active chunk, far too large for the stack, and only
   // the thread driving the world calls this.
   static Chunk *Drained[MAX_ACTIVE_CHUNKS];
+  double Start = OsGetTimeSeconds();
   bool Overflowed = false;
   int Count = DrainChunkCompletions(Drained, MAX_ACTIVE_CHUNKS, &Overflowed);
 
   // An entry outlives nothing it refers to: its slot may have been evicted, or
   // reused and not yet regenerated, or already handled through a duplicate
   // entry. The flags tell all three apart from a live completion.
-  for (int Idx = 0; Idx < Count; Idx++) {
-    Chunk *ChunkVal = Drained[Idx];
-    if (WorldVal->SlotInUse[ChunkVal - WorldVal->Chunks] &&
-        ChunkVal->IsGenerated && ChunkVal->TerrainJustGenerated) {
-      HandleGenerationEvent(WorldVal, ChunkVal);
+  //
+  // A lost ring entry, or a heap that cannot grow, falls back to handling
+  // everything now, which is what an unlimited call does.
+  bool Unlimited = BudgetSeconds <= 0.0 || Overflowed;
+  if (!Unlimited) {
+    PendingRekey(WorldVal);
+    for (int Idx = 0; Idx < Count && !Unlimited; Idx++) {
+      int Slot = (int)(Drained[Idx] - WorldVal->Chunks);
+      Unlimited = IsLiveCompletion(WorldVal, Slot) && !PendingPush(WorldVal, Slot);
     }
   }
 
-  if (Overflowed) {
-    for (int IdxI = 0; IdxI < WorldVal->ChunkCount; IdxI++) {
-      Chunk *ChunkVal = &WorldVal->Chunks[IdxI];
-      if (WorldVal->SlotInUse[IdxI] && ChunkVal->IsGenerated &&
-          ChunkVal->TerrainJustGenerated) {
-        HandleGenerationEvent(WorldVal, ChunkVal);
+  if (Unlimited) {
+    for (int Idx = 0; Idx < WorldVal->PendingHeapCount; Idx++) {
+      int Slot = WorldVal->PendingHeap[Idx].Slot;
+      if (IsLiveCompletion(WorldVal, Slot)) {
+        HandleGenerationEvent(WorldVal, &WorldVal->Chunks[Slot]);
       }
     }
+    WorldVal->PendingHeapCount = 0;
+    for (int Idx = 0; Idx < Count; Idx++) {
+      int Slot = (int)(Drained[Idx] - WorldVal->Chunks);
+      if (IsLiveCompletion(WorldVal, Slot)) {
+        HandleGenerationEvent(WorldVal, Drained[Idx]);
+      }
+    }
+    if (Overflowed) {
+      for (int IdxI = 0; IdxI < WorldVal->ChunkCount; IdxI++) {
+        if (IsLiveCompletion(WorldVal, IdxI)) {
+          HandleGenerationEvent(WorldVal, &WorldVal->Chunks[IdxI]);
+        }
+      }
+    }
+    PendingShrinkIfEmpty(WorldVal);
+    return;
+  }
+
+  PendingCompletion *Heap = WorldVal->PendingHeap;
+  int Floor = (WorldVal->PendingHeapCount + GENERATION_EVENT_FLOOR_SHARE - 1) /
+              GENERATION_EVENT_FLOOR_SHARE;
+  int Handled = 0;
+  while (WorldVal->PendingHeapCount > 0) {
+    int Slot = Heap[0].Slot;
+    int Last = --WorldVal->PendingHeapCount;
+    if (Last > 0) {
+      Heap[0] = Heap[Last];
+      PendingSiftDown(Heap, Last, 0);
+    }
+    if (!IsLiveCompletion(WorldVal, Slot)) {
+      continue;
+    }
+    HandleGenerationEvent(WorldVal, &WorldVal->Chunks[Slot]);
+    Handled++;
+    if (Handled >= Floor && OsGetTimeSeconds() - Start >= BudgetSeconds) {
+      break;
+    }
+  }
+  PendingShrinkIfEmpty(WorldVal);
+}
+
+void WorldProcessGenerationEvents(World *WorldVal) {
+  DrainGenerationEvents(WorldVal, 0.0);
+}
+
+void WorldProcessGenerationEventsBudget(World *WorldVal, double BudgetSeconds) {
+  // The first load is handled in full: spread out, it took up to 11 % longer
+  // and brought little sooner near the player.
+  DrainGenerationEvents(WorldVal, WorldVal->FirstLoadDrained ? BudgetSeconds : 0.0);
+  if (WorldVal->LastLoadAllCreated && WorldVal->PendingGeneration == 0) {
+    WorldVal->FirstLoadDrained = true;
   }
 }
 
