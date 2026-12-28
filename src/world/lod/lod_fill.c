@@ -37,6 +37,12 @@ enum {
 #define PARENT_WIDTHS 2.0F
 // Columns looked at beyond where a level can be wanted, in its own widths.
 #define REACH_MARGIN_WIDTHS 3.0F
+// How far inside the LOD distance, in blocks, a missing column still counts as
+// at its edge: a moving camera brings columns in faster than they are
+// generated, and without this their refined parents turn coarse until then.
+// The fog hides at least 98 % of what lies this close to the edge from the
+// menu's lowest distance (128 chunks) up.
+#define EDGE_SLACK_BLOCKS 32.0F
 #define SET_EMPTY 0ULL
 // The job cost the in-flight limits are set for (a generated column); once
 // the 1:1 world is idle, cheaper jobs (columns read from the disk cache) may
@@ -369,6 +375,21 @@ static float BoxGap(float CamX, float CamZ, int Level, int X, int Z) {
   return sqrtf((Dx * Dx) + (Dz * Dz));
 }
 
+// The block at the centre of the anchor's chunk, on one axis.
+static float AnchorCentre(int AnchorChunk) {
+  return ((float)AnchorChunk * (float)LOD_SECTION_SIZE) + (float)HALF_CHUNK;
+}
+
+bool LodFillColumnAtEdge(int Level, int X, int Z) {
+  const LodFillState *State = GetFillState();
+  if (!State->Enabled || !State->HasAnchor) {
+    return false;
+  }
+  float Distance = (float)State->DistanceChunks * (float)LOD_SECTION_SIZE;
+  return BoxGap(AnchorCentre(State->AnchorX), AnchorCentre(State->AnchorZ), Level, X,
+                Z) >= Distance - EDGE_SLACK_BLOCKS;
+}
+
 static bool AppendCandidate(LodFillState *State, Candidate Entry) {
   if (State->CandidateCount == State->CandidateCapacity) {
     int Capacity = (State->CandidateCapacity > 0) ? State->CandidateCapacity * 2
@@ -438,9 +459,8 @@ static bool ColumnWanted(float CamX, float CamZ, int Level, int X, int Z,
 static void BuildCandidates(LodFillState *State) {
   State->CandidateCount = 0;
   State->Cursor = 0;
-  float Half = (float)HALF_CHUNK;
-  float CamX = ((float)State->AnchorX * (float)LOD_SECTION_SIZE) + Half;
-  float CamZ = ((float)State->AnchorZ * (float)LOD_SECTION_SIZE) + Half;
+  float CamX = AnchorCentre(State->AnchorX);
+  float CamZ = AnchorCentre(State->AnchorZ);
   float Distance = (float)State->DistanceChunks * (float)LOD_SECTION_SIZE;
   float Disc = (float)State->RenderDistance * (float)LOD_SECTION_SIZE;
   for (int Level = LOD_MAX_LEVEL; Level >= 1; Level--) {

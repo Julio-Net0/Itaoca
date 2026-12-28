@@ -13,7 +13,8 @@
 // exactly one level, so no two levels ever overlap. A section is refined into
 // its eight children while the camera is close (or while it overlaps 1:1
 // chunks) and every child under its data is resident, or missing from a column
-// generated whole and so holding nothing; one wholly covered by 1:1
+// generated whole and so holding nothing, or missing at the edge of the LOD
+// distance, where nothing is drawn; one wholly covered by 1:1
 // chunks is not drawn at all; one partly covered is drawn with the border
 // shader, which drops the fragments inside 1:1 chunks.
 
@@ -63,6 +64,9 @@ typedef struct {
   int WaitingSections;
   // Selected sections left without a mesh because the vertex arena was full.
   int StarvedSections;
+  // Selected sections the walk wanted to refine and could not, because a child
+  // is not generated yet: 0 once the fill is idle.
+  int HeldCoarseSections;
   // Selected meshes freed so far, the farthest first, to make room for nearer
   // starved sections.
   int64_t EvictedForRoom;

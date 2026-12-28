@@ -849,6 +849,15 @@ def verify_spawn_overview(out_dir: Path, _run_log: str, render_distance: int) ->
 
     assert_lod_tint_reuse(out_dir, "spawn_overview")
 
+    lod = load_json(out_dir / "lod_settled.json")["lod"]
+    if lod["drawn"] and lod["genEnabled"]:
+        require(lod["genIdle"] is True, "lod_settled.json: the LOD fill is not idle")
+        require(
+            lod["heldCoarse"] == 0,
+            f"lod_settled.json: {lod['heldCoarse']} LOD sections near enough to refine are drawn "
+            "coarse for want of a child",
+        )
+
 
 def assert_lod_tint_reuse(out_dir: Path, scenario: str) -> None:
     """The lod_check.json a scenario's lod_mesh_check wrote. The statement

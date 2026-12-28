@@ -37,6 +37,12 @@ bool LodFillEnabled(void);
 // Columns already generated stay in the store while it holds them.
 void LodFillSetView(int DistanceChunks, int RefineWidths);
 
+// Whether the column lies past the LOD distance from the last anchor, where
+// nothing is generated, or so close inside it that it may still be on its way.
+// The renderer draws nothing for such a column while it is missing, instead of
+// keeping its whole parent coarse. False when off.
+bool LodFillColumnAtEdge(int Level, int X, int Z);
+
 // Once per frame, after LodIngestUpdate and before LodIngestFlush (which then
 // carries up what synthetic writes over real cells queued). The anchor is the
 // load centre's chunk; WorldBusy (1:1 mesh work in flight) keeps in-flight jobs

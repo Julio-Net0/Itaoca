@@ -6,6 +6,7 @@
 #include "render/renderer.h"
 #include "render/voxel_mesher.h"
 #include "world/chunk_worker.h"
+#include "world/lod/lod_fill.h"
 #include "world/lod/lod_ingest.h"
 #include "world/lod/lod_quality.h"
 #include "world/lod/lod_store.h"
@@ -358,6 +359,7 @@ typedef struct {
   int Waiting;
   int Starved;
   int Selected;
+  int HeldCoarse;
   int PendingCount;
   int NextPending;
   int WalkedCount;
@@ -1380,7 +1382,10 @@ static void WalkMark(LodRendererState *State, int Level, int X, int Y, int Z,
 // --- selection -------------------------------------------------------------------
 
 // Whether every child under the section's present cells can be drawn in its
-// place, following the store's direct octree child links.
+// place, following the store's direct octree child links. A child column at
+// the edge of the LOD distance may be missing: it is drawn as nothing, since
+// waiting for it would keep the part of the section inside the distance coarse
+// for good.
 static bool ChildrenResident(const LodRendererState *State,
                              const LodStore *Store, const LodSection *Section,
                              int Level, int X, int Z) {
@@ -1393,7 +1398,8 @@ static bool ChildrenResident(const LodRendererState *State,
     }
     int ChildX = (X * 2) + (Octant & 1);
     int ChildZ = (Z * 2) + ((Octant >> 2) & 1);
-    if (!LodStoreHasGeneratedColumn(Store, Level - 1, ChildX, ChildZ)) {
+    if (!LodStoreHasGeneratedColumn(Store, Level - 1, ChildX, ChildZ) &&
+        !LodFillColumnAtEdge(Level - 1, ChildX, ChildZ)) {
       return false;
     }
   }
@@ -1826,10 +1832,11 @@ static void SelectSection(LodRendererState *State, SelectContext *Ctx,
   bool Refine = Role.Coverage == COVERAGE_PARTIAL || CameraIsNear(Ctx, Level, X, Z) ||
                 (Role.UnderChunks && NearHandOff(Ctx, Level, X, Z));
   bool StandIn = false;
+  bool HeldCoarse = Level > 1 && Refine &&
+                    !ChildrenResident(State, Ctx->Store, Section, Level, X, Z);
   CacheEntry *Own = KnownEntry;
   bool OwnResolved = HasKnownEntry;
-  if (Level > 1 && Refine &&
-      ChildrenResident(State, Ctx->Store, Section, Level, X, Z)) {
+  if (Level > 1 && Refine && !HeldCoarse) {
     // A section with a mesh stands in for its children until they have
     // theirs, and keeps that mesh while refined for the next time. Only a
     // mesh of its current content: one kept from before the section filled
@@ -1891,6 +1898,7 @@ static void SelectSection(LodRendererState *State, SelectContext *Ctx,
     Own = CacheFind(State, Level, X, Y, Z);
   }
   Ctx->Selected++;
+  Ctx->HeldCoarse += HeldCoarse ? 1 : 0;
   uint32_t Key = Ctx->WalkIndex++;
   WalkMark(State, Level, X, Y, Z, WALK_SELECTED);
   WalkAppend(State, Ctx,
@@ -2246,7 +2254,8 @@ void LodRendererDraw(RenderCamera Camera) {
                                       .BorderSections = Ctx.BorderCount,
                                       .MeshedSections = Ctx.Meshed,
                                       .WaitingSections = Ctx.Waiting,
-                                      .StarvedSections = Ctx.Starved};
+                                      .StarvedSections = Ctx.Starved,
+                                      .HeldCoarseSections = Ctx.HeldCoarse};
       if (Ctx.ArenaFull) {
         // Every mesh this pass did not select goes, then, if starved sections
         // remain nearer than selected ones, the farthest selected meshes; once

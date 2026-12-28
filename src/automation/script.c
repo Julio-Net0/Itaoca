@@ -1479,6 +1479,7 @@ static void ScriptAddLodJson(cJSON *Root) {
   cJSON_AddNumberToObject(Node, "gpuMeshes", Render.CachedMeshes);
   cJSON_AddNumberToObject(Node, "meshWaiting", Render.WaitingSections);
   cJSON_AddNumberToObject(Node, "arenaStarved", Render.StarvedSections);
+  cJSON_AddNumberToObject(Node, "heldCoarse", Render.HeldCoarseSections);
   cJSON_AddNumberToObject(Node, "arenaEvictedForRoom", (double)Render.EvictedForRoom);
   cJSON_AddNumberToObject(Node, "arenaUsedBytes", (double)Gpu->ArenaUsedBytes);
   cJSON_AddNumberToObject(Node, "arenaCapacityBytes",
