@@ -1,7 +1,10 @@
 #include "player/player.h"
 #include "core/vecmath.h"
 #include "world/block_system.h"
+#include "world/cave_fields.h"
+#include "world/chunk.h"
 #include "world/world.h"
+#include <stddef.h>
 
 Player InitPlayer(Vec3 SpawnPos) {
   Player PlayerObj = {0};
@@ -318,10 +321,29 @@ void UpdatePlayer(Player *PlayerVal, World *WorldVal, PlayerView View,
   }
 }
 
-// A submerged block leaves its water behind.
+// What a broken block leaves behind: the water it held, or the water above or
+// beside it, which takes its place, so breaking under water leaves no pocket of
+// air. The water goes no further than that one block.
+static BlockID FluidLeftBehind(World *WorldVal, Vec3 Pos) {
+  static const Vec3 SOURCES[] = {{0.0F, 0.0F, 0.0F},
+                                 {0.0F, 1.0F, 0.0F},
+                                 {1.0F, 0.0F, 0.0F},
+                                 {-1.0F, 0.0F, 0.0F},
+                                 {0.0F, 0.0F, 1.0F},
+                                 {0.0F, 0.0F, -1.0F}};
+  BlockID Water = TerrainFluidBlock(CAVE_FLUID_WATER);
+  for (size_t Idx = 0; Idx < sizeof(SOURCES) / sizeof(SOURCES[0]); Idx++) {
+    BlockID Id =
+        (BlockID)GetBlockIDFromWorld(WorldVal, Vec3Add(Pos, SOURCES[Idx]));
+    if (Id == Water || BlockSubmergedFluid(Id) == Water) {
+      return Water;
+    }
+  }
+  return BLOCK_ID_AIR;
+}
+
 static void RequestBlockBreak(World *WorldVal, Vec3 Pos) {
-  BlockID Current = (BlockID)GetBlockIDFromWorld(WorldVal, Pos);
-  SetBlockInWorld(WorldVal, Pos, BlockSubmergedFluid(Current));
+  SetBlockInWorld(WorldVal, Pos, FluidLeftBehind(WorldVal, Pos));
 }
 
 // A submerged block goes only where its water is.

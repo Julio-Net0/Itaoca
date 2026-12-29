@@ -3,8 +3,8 @@
 #   build/Itaoca.exe --script scripts/translucent.mgs --script-timeout 300
 #
 # Writes automation_out/ocean_down.png, ocean_shallow.png, ocean_wireframe.png,
-# glass_water.png and their .json dumps, then lod_check.json, under_water.json
-# and surfaced.json.
+# glass_water.png and their .json dumps, and lod_check.json, under_water.json,
+# surfaced.json and glass_placed.json.
 # meshVertices.translucent in the dumps is the number to compare across meshing
 # changes; the screenshots show whether
 # water and glass still blend correctly.
@@ -37,54 +37,16 @@ wait frames 2
 screenshot ocean_wireframe
 /debug wireframe 0
 
-# Glass keeps id 6, the lowest colored id, so it is the first colored entry.
-inventory open
-inventory tab colored
-inventory pick 1
-inventory put 9
-wait ticks 2
-inventory close
-hotbar 9
-
-# A row of four glass blocks standing on the water surface (Y = 0), placed by
-# looking straight down at the water from just above it.
-look 0 -89
-/tp -5610 3 -2168
-wait ticks 1
-press place
-wait ticks 2
-/tp -5609 3 -2168
-wait ticks 1
-press place
-wait ticks 2
-/tp -5608 3 -2168
-wait ticks 1
-press place
-wait ticks 2
-/tp -5607 3 -2168
-wait ticks 1
-press place
-wait ticks 2
-wait loaded
-
-# Look back at the row across the water, so glass is seen in front of water.
-/tp -5608.5 4 -2162
-look 180 -20
-wait frames 2
-wait loaded
-# How many frames "wait loaded" takes varies between runs, and the "Tp to" chat
-# line fades by frame count (3 s shown + 1 s fade = 80 ticks); waiting the full
-# fade keeps a half-faded line out of the screenshot on fast runs.
-wait ticks 80
-screenshot glass_water
-state glass_water
-
-# After the captures, so no image or state dump changes: meshes every resident
+# After the ocean captures, so none of them changes: meshes every resident
 # LOD section (drawing is off, the sections are still kept) and fails the run
 # on any that would be wrong to draw or whose level-1 tints depend on the
 # section meshed before it. At this pose a missing reset of the level-1 tint
 # layers shows in far more sections than at spawn: 333 of 2160 with LOD
 # generation off, against 8 of 1944.
+/tp -5608.5 4 -2162
+look 180 -20
+wait loaded
+wait ticks 80
 lod_mesh_check lod_check
 
 # Dives, then surfaces: the renderer must be told that the eye is in water, and
@@ -95,5 +57,56 @@ state under_water
 /tp -5608 40 -2168
 wait frames 2
 state surfaced
+
+# Glass keeps id 6, the lowest colored id, so it is the first colored entry.
+inventory open
+inventory tab colored
+inventory pick 1
+inventory put 9
+wait ticks 2
+inventory close
+hotbar 9
+
+# A row of four glass columns on the beach beside the reef, where the water is
+# one block deep: the first block of each stands in the water, the second on
+# top of it, above the surface. The pick ray goes through the water.
+look 0 -89
+/tp -3234 5 -8879
+wait loaded
+press place
+wait ticks 2
+press place
+wait ticks 2
+/tp -3233 5 -8879
+wait ticks 2
+press place
+wait ticks 2
+press place
+wait ticks 2
+/tp -3232 5 -8879
+wait ticks 2
+press place
+wait ticks 2
+press place
+wait ticks 2
+/tp -3231 5 -8879
+wait ticks 2
+press place
+wait ticks 2
+press place
+wait ticks 2
+state glass_placed
+
+# Look out to sea over the row, so glass is seen in front of water.
+/tp -3232.5 5 -8885
+look 0 -25
+wait frames 2
+wait loaded
+# How many frames "wait loaded" takes varies between runs, and the "Tp to" chat
+# line fades by frame count (3 s shown + 1 s fade = 80 ticks); waiting the full
+# fade keeps a half-faded line out of the screenshot on fast runs.
+wait ticks 80
+screenshot glass_water
+state glass_water
 
 quit

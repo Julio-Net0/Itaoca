@@ -252,6 +252,8 @@ int GetBlockIDFromWorld(World *WorldVal, Vec3 GlobalPos);
 unsigned char GetBiomeCellFromWorld(World *WorldVal, int CellX, int CellY,
                                     int CellZ, unsigned char Fallback);
 void SetBlockInWorld(World *WorldVal, Vec3 GlobalPos, BlockID BlockId);
+// The first block on the ray that is not air. Water and lava do not stop it, so
+// a player reaches what is under them, also with the eye inside.
 RaycastResult RayCastToWorld(World *WorldVal, Vec3 RayOrigin, Vec3 RayDir, float MaxDistance);
 Chunk *GetChunkFromWorld(World *WorldVal, int ChunkX, int ChunkY, int ChunkZ);
 Chunk *GetChunkAtPos(World *WorldVal, Vec3 Pos);

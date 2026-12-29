@@ -22,7 +22,7 @@ EXPECTED_HEIGHT = 720
 EXPECTED_SEED = "16412814131703521744"
 # Number of "PROTOCOL_TEST: ok" lines ItaocaServer --test-protocol logs; a
 # mismatch means a check was silently skipped or added without updating this.
-EXPECTED_PROTOCOL_CHECKS = 42
+EXPECTED_PROTOCOL_CHECKS = 44
 # Buffers per dense pool slab; keep in sync with src/world/dense_pool.h.
 DENSE_SLAB_CAPACITY = 512
 
@@ -1810,8 +1810,17 @@ def verify_translucent(out_dir: Path, _run_log: str, render_distance: int) -> No
         under_water["distance"] > 0 and max(under_water["color"]) > 0,
         f"under_water.json: expected a view distance and a colour, got {under_water}",
     )
+    # The pick ray starts inside water here and must not stop at it.
+    aimed = load_json(out_dir / "under_water.json")["targetBlock"]
+    require(aimed.get("blockName") != "Water", f"under_water.json: the water itself is targeted: {aimed}")
     surfaced = load_json(out_dir / "surfaced.json")["render"]["medium"]
     require(surfaced["eyeInWater"] is False, "surfaced.json: the eye is still in water")
+
+    placed = load_json(out_dir / "glass_placed.json")["targetBlock"]
+    require(
+        placed.get("blockId") == GLASS_BLOCK_ID and placed["position"]["y"] == 1,
+        f"glass_placed.json: expected the last column's glass above the water, got {placed}",
+    )
 
 
 DEEP_POSES = (("deep_60", -60.0), ("deep_120", -120.0), ("deep_500", -500.0))

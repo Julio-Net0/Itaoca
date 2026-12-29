@@ -1,4 +1,5 @@
 #include "world/world.h"
+#include "world/cave_fields.h"
 #include "world/chunk.h"
 #include "world/chunk_worker.h"
 #include "world/sky_light.h"
@@ -1926,6 +1927,11 @@ static void StepDDA(DdaState *State){
   }
 }
 
+static bool IsFluidBlock(BlockID Id) {
+  return Id == TerrainFluidBlock(CAVE_FLUID_WATER) ||
+         Id == TerrainFluidBlock(CAVE_FLUID_LAVA);
+}
+
 RaycastResult RayCastToWorld(World *WorldVal, Vec3 RayOrigin, Vec3 RayDir, float MaxDistance){
   RaycastResult Result = { .Hit = false, .BlockPos ={0.0F, 0.0F, 0.0F}, .BlockId = 0, .Normal = {0.0F, 0.0F, 0.0F} };
 
@@ -1937,7 +1943,7 @@ RaycastResult RayCastToWorld(World *WorldVal, Vec3 RayOrigin, Vec3 RayDir, float
     Vec3 CheckPos = { (float)Dda.VoxelX, (float)Dda.VoxelY, (float)Dda.VoxelZ };
     int Id = GetBlockIDFromWorld(WorldVal, CheckPos);
 
-    if(Id != 0){
+    if(Id != 0 && !IsFluidBlock((BlockID)Id)){
       Result.Hit = true;
       Result.BlockPos = CheckPos;
       Result.BlockId = Id;

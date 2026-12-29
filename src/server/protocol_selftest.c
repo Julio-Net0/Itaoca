@@ -1049,9 +1049,9 @@ static void StepIdle(ServerState *Server, NetLoopback *Channel,
   DrainServerPackets(Channel, Inbox);
 }
 
-// Breaking a submerged plant leaves its water, and the plant goes only into
-// water: placed against the water's top it would stand in air, so nothing
-// changes.
+// Breaking a submerged plant leaves its water, which the ray goes through, so
+// the plant can be put back from the block below. It goes only into water:
+// placed on top of the first one it would stand in air, so nothing changes.
 static bool TestServerSubmerged(ServerState *Server, NetLoopback *Channel,
                                 ClientInbox *Inbox, uint64_t *NextTick) {
   int Coral = GetBlockIdByName("brain_coral");
@@ -1076,15 +1076,32 @@ static bool TestServerSubmerged(ServerState *Server, NetLoopback *Channel,
     return false;
   }
 
-  Vec3 Above = Vec3Add(BlockPos, Server->PlayerVal.TargetBlock.Normal);
-  int AboveBefore = GetBlockIDFromWorld(Server->WorldVal, Above);
   Server->PlayerVal.Hotbar[Server->PlayerVal.SelectedHotbarSlot] = (BlockID)Coral;
   PlayerInput Place = IdleInput();
   Place.Place = true;
   StepIdle(Server, Channel, Inbox, NextTick, Place);
-  return Expect(AboveBefore != (int)Water && Inbox->DeltaCount == 0 &&
-                    GetBlockIDFromWorld(Server->WorldVal, Above) == AboveBefore,
-                "server_submerged_place_outside_water_refused");
+  Vec3 Below = Server->PlayerVal.TargetBlock.BlockPos;
+  if (!Expect(Server->PlayerVal.TargetBlock.Hit && Below.y == BlockPos.y - 1.0F &&
+                  OnlyDeltaIs(Inbox, BlockPos, (BlockID)Coral),
+              "server_place_submerged_through_water")) {
+    return false;
+  }
+
+  Vec3 Above = Vec3Add(BlockPos, Server->PlayerVal.TargetBlock.Normal);
+  int AboveBefore = GetBlockIDFromWorld(Server->WorldVal, Above);
+  StepIdle(Server, Channel, Inbox, NextTick, Place);
+  if (!Expect(AboveBefore != (int)Water && Inbox->DeltaCount == 0 &&
+                  GetBlockIDFromWorld(Server->WorldVal, Above) == AboveBefore,
+              "server_submerged_place_outside_water_refused")) {
+    return false;
+  }
+
+  // The plant first, then the block under its water, which the water fills.
+  StepIdle(Server, Channel, Inbox, NextTick, Break);
+  StepIdle(Server, Channel, Inbox, NextTick, Break);
+  return Expect(OnlyDeltaIs(Inbox, Below, Water) &&
+                    GetBlockIDFromWorld(Server->WorldVal, Below) == (int)Water,
+                "server_break_under_water_leaves_water");
 }
 
 // Aims straight down from a hovering (noclip) player so the break and the
