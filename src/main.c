@@ -14,6 +14,7 @@
 #include "world/terrain_shape.h"
 #include "world/worldgen_strata.h"
 #include "render/camera.h"
+#include "render/eye_medium.h"
 #include "ui/chat.h"
 #include "ui/commands.h"
 #include "world/chunk.h"
@@ -515,6 +516,9 @@ static void RenderGame(World *WorldVal, Player *PlayerVal, GameCamera *ActiveCam
       .Up = ActiveCamera->Up,
       .FovY = ActiveCamera->FovY,
   };
+
+  RenderMedium Medium = GetEyeMedium(WorldVal, Cam.Position);
+  RenderSetMedium(&Medium);
 
   RenderBeginFrame(Cam);
   {

@@ -2141,6 +2141,30 @@ static int EvictFarthestSelected(LodRendererState *State, int64_t Vertices,
   return Freed;
 }
 
+// Whether a listed section reaches into what the camera's medium lets it see.
+// In air every list does. The list itself never changes with the medium.
+static bool ListInSight(const RenderLodList *List, Vec3 Eye) {
+  float Reach = RenderGetMedium()->Distance;
+  if (Reach <= 0.0F) {
+    return true;
+  }
+  // From the end, where the border sections, the ones beside the chunks, are.
+  for (int Idx = List->OpaqueCount + List->BorderCount - 1; Idx >= 0; Idx--) {
+    const RenderLodDraw *Draw = &List->Draws[Idx];
+    float Size = (float)(Draw->Scale * CHUNK_SIZE);
+    float MinX = (float)Draw->OriginX - BLOCK_HALF_SIZE;
+    float MinY = (float)Draw->OriginY - BLOCK_HALF_SIZE;
+    float MinZ = (float)Draw->OriginZ - BLOCK_HALF_SIZE;
+    float Dx = AxisGap(Eye.x, MinX, MinX + Size);
+    float Dy = AxisGap(Eye.y, MinY, MinY + Size);
+    float Dz = AxisGap(Eye.z, MinZ, MinZ + Size);
+    if ((Dx * Dx) + (Dy * Dy) + (Dz * Dz) < Reach * Reach) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // The selection and its draw list depend only on the store, the coverage, the
 // camera's chunk and the meshes still owed, so a frame where none of them
 // changed resubmits the previous list. The camera is taken at its chunk's
@@ -2300,7 +2324,9 @@ void LodRendererDraw(RenderCamera Camera) {
                         .BlendOrder = State->BlendOrder,
                         .BlendCount = State->BlendCount,
                         .Revision = State->ListRevision};
-  RenderDrawLod(&List);
+  if (ListInSight(&List, Camera.Position)) {
+    RenderDrawLod(&List);
+  }
 
   RenderGetLodStats(&State->Stats.Gpu);
   State->Stats.Enabled = true;

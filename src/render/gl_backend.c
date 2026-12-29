@@ -73,6 +73,8 @@ typedef struct {
   GLint ClipRadiusLoc;
   GLint FogEnabledLoc;
   GLint FogRangeLoc;
+  GLint MediumDistanceLoc;
+  GLint MediumColorLoc;
 } ChunkProgram;
 
 // How recorded chunk draws reach the GPU. Every tier draws the same meshes with
@@ -182,6 +184,8 @@ typedef struct {
   float ChunkFogEnd;
   bool FogEnabled;
   bool ChunkFogActive;
+  // RenderSetMedium's last description, which every program holds.
+  RenderMedium Medium;
   bool ExactChunkOrder;
   bool PassOrdered;
   PassDraw PassDraws[PASS_CAPACITY];
@@ -376,6 +380,8 @@ static ChunkProgram LoadChunkProgram(const char *FragmentPath) {
   Result.ClipRadiusLoc = glGetUniformLocation(Result.Program, "uClipRadius");
   Result.FogEnabledLoc = glGetUniformLocation(Result.Program, "uFogEnabled");
   Result.FogRangeLoc = glGetUniformLocation(Result.Program, "uFogRange");
+  Result.MediumDistanceLoc = glGetUniformLocation(Result.Program, "uMediumDistance");
+  Result.MediumColorLoc = glGetUniformLocation(Result.Program, "uMediumColor");
 
   glUseProgram(Result.Program);
   glUniform1i(glGetUniformLocation(Result.Program, "uBlockArray"),
@@ -1699,10 +1705,15 @@ void RenderBeginFrame(RenderCamera Camera) {
   State->Wireframe = false;
   glDepthMask(GL_TRUE);
   glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-  glClearColor((float)COLOR_CLEAR.R / COLOR8_CHANNEL_MAX,
-               (float)COLOR_CLEAR.G / COLOR8_CHANNEL_MAX,
-               (float)COLOR_CLEAR.B / COLOR8_CHANNEL_MAX,
-               (float)COLOR_CLEAR.A / COLOR8_CHANNEL_MAX);
+  if (State->Medium.Distance > 0.0F) {
+    glClearColor(State->Medium.Color[0], State->Medium.Color[1],
+                 State->Medium.Color[2], 1.0F);
+  } else {
+    glClearColor((float)COLOR_CLEAR.R / COLOR8_CHANNEL_MAX,
+                 (float)COLOR_CLEAR.G / COLOR8_CHANNEL_MAX,
+                 (float)COLOR_CLEAR.B / COLOR8_CHANNEL_MAX,
+                 (float)COLOR_CLEAR.A / COLOR8_CHANNEL_MAX);
+  }
   glClearDepth(1.0);
   glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -1877,6 +1888,29 @@ void RenderLodSetFog(bool Enabled, float End) {
   SyncChunkFog(State);
 }
 
+static void SetChunkProgramMedium(const ChunkProgram *Program, const RenderMedium *Medium) {
+  glUseProgram(Program->Program);
+  glUniform1f(Program->MediumDistanceLoc, Medium->Distance);
+  glUniform3fv(Program->MediumColorLoc, 1, Medium->Color);
+}
+
+// Uniforms change only with the medium, so a camera in air costs nothing here.
+void RenderSetMedium(const RenderMedium *Medium) {
+  BackendState *State = GetBackendState();
+  const RenderMedium *Held = &State->Medium;
+  if (Medium->Distance == Held->Distance && Medium->Color[0] == Held->Color[0] &&
+      Medium->Color[1] == Held->Color[1] && Medium->Color[2] == Held->Color[2]) {
+    return;
+  }
+  State->Medium = *Medium;
+  SetChunkProgramMedium(&State->ChunkOpaque, Medium);
+  SetChunkProgramMedium(&State->ChunkCutout, Medium);
+  glUseProgram(0);
+  GlLodSetMedium(Medium);
+}
+
+const RenderMedium *RenderGetMedium(void) { return &GetBackendState()->Medium; }
+
 float RenderGetNearFarPlane(void) { return (float)GL_MATH_CULL_FAR; }
 
 void RenderSetLodHandOff(bool LodDrawn) {
@@ -1890,11 +1924,18 @@ void RenderBeginTranslucentPass(void) {
   GetBackendState()->InTranslucentPass = true;
   glDepthMask(GL_FALSE);
   glEnable(GL_BLEND);
+  // From inside the water its surface is seen from behind.
+  if (GetBackendState()->Medium.Distance > 0.0F) {
+    glDisable(GL_CULL_FACE);
+  }
 }
 
 void RenderEndTranslucentPass(void) {
   FlushDebugBatch();
   GetBackendState()->InTranslucentPass = false;
+  if (GetBackendState()->Medium.Distance > 0.0F) {
+    glEnable(GL_CULL_FACE);
+  }
   glDepthMask(GL_TRUE);
 }
 

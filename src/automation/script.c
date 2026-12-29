@@ -1534,6 +1534,15 @@ static void ScriptAddRenderJson(cJSON *Root) {
   cJSON_AddNumberToObject(Node, "lodSamplerAnisotropy",
                           (double)Stats.LodSamplerAnisotropy);
   ScriptAddCapabilitiesJson(Node);
+  const RenderMedium *Medium = RenderGetMedium();
+  cJSON *MediumNode = cJSON_CreateObject();
+  if (MediumNode != (cJSON *)0) {
+    cJSON_AddBoolToObject(MediumNode, "eyeInWater", Medium->Distance > 0.0F);
+    cJSON_AddNumberToObject(MediumNode, "distance", (double)Medium->Distance);
+    cJSON_AddItemToObject(MediumNode, "color",
+                          cJSON_CreateFloatArray(Medium->Color, 3));
+    cJSON_AddItemToObject(Node, "medium", MediumNode);
+  }
   cJSON *Arena = cJSON_CreateObject();
   if (Arena != (cJSON *)0) {
     cJSON_AddNumberToObject(Arena, "blocks", Stats.ArenaBlocks);

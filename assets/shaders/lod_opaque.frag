@@ -25,8 +25,16 @@ out vec4 finalColor;
 uniform bool uFogEnabled;
 uniform vec2 uFogRange;
 uniform vec3 uFogColor;
+// What the camera is inside of: 0 in air, else the distance in blocks, in
+// every direction, at which only uMediumColor is left. It replaces the fog.
+uniform float uMediumDistance;
+uniform vec3 uMediumColor;
 
 vec3 ApplyFog(vec3 rgb) {
+    if (uMediumDistance > 0.0) {
+        float clear = max(1.0 - (length(fragRelative) / uMediumDistance), 0.0);
+        return mix(uMediumColor, rgb, clear * clear);
+    }
     if (!uFogEnabled) {
         return rgb;
     }

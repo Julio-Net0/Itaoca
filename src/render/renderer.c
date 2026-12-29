@@ -1463,6 +1463,8 @@ bool RendererEnableLodIngest(void) {
 // positive side.
 enum {
     FRUSTUM_PLANE_COUNT = 6,
+    // Index of the far plane: left, right, bottom, top, near, far.
+    FRUSTUM_FAR_PLANE = 5,
     // A plane is (a, b, c, d); a matrix row is four elements. Same width, and
     // the extraction below relies on that.
     PLANE_COMPONENTS = 4,
@@ -1519,6 +1521,16 @@ static void BuildRenderFrustum(RenderFrustum *Out) {
             }
         }
     }
+}
+
+// In a medium nothing shows past its distance, so the far plane moves there.
+// Only the drawing narrows: what is loaded, meshed and selected stays as it is,
+// and the first frame in air shows the whole view again.
+static void LimitFrustumToMedium(RenderFrustum *Frustum, Vec3 Eye) {
+    float Reach = RenderGetMedium()->Distance;
+    if (Reach <= 0.0F) { return; }
+    float *Far = Frustum->Planes[FRUSTUM_FAR_PLANE];
+    Far[3] = Reach - ((Far[0] * Eye.x) + (Far[1] * Eye.y) + (Far[2] * Eye.z));
 }
 
 // Conservative: a chunk touching the frustum is drawn. The bounding sphere is
@@ -2769,6 +2781,7 @@ void DrawWorld(World *WorldVal, RenderCamera CameraVal) {
     // chunk on every pass.
     RenderFrustum Frustum;
     BuildRenderFrustum(&Frustum);
+    LimitFrustumToMedium(&Frustum, CameraVal.Position);
 
     static ChunkOrderEntry VisibleChunks[MAX_ACTIVE_CHUNKS];
     static int NearToFar[MAX_ACTIVE_CHUNKS];

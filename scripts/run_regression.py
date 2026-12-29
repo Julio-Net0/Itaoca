@@ -1804,6 +1804,15 @@ def verify_translucent(out_dir: Path, _run_log: str, render_distance: int) -> No
     # at this pose than at spawn (see translucent.mgs).
     assert_lod_tint_reuse(out_dir, "translucent")
 
+    under_water = load_json(out_dir / "under_water.json")["render"]["medium"]
+    require(under_water["eyeInWater"] is True, "under_water.json: the eye is not in water")
+    require(
+        under_water["distance"] > 0 and max(under_water["color"]) > 0,
+        f"under_water.json: expected a view distance and a colour, got {under_water}",
+    )
+    surfaced = load_json(out_dir / "surfaced.json")["render"]["medium"]
+    require(surfaced["eyeInWater"] is False, "surfaced.json: the eye is still in water")
+
 
 DEEP_POSES = (("deep_60", -60.0), ("deep_120", -120.0), ("deep_500", -500.0))
 

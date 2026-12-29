@@ -3,7 +3,8 @@
 #   build/Itaoca.exe --script scripts/translucent.mgs --script-timeout 300
 #
 # Writes automation_out/ocean_down.png, ocean_shallow.png, ocean_wireframe.png,
-# glass_water.png and their .json dumps, then lod_check.json.
+# glass_water.png and their .json dumps, then lod_check.json, under_water.json
+# and surfaced.json.
 # meshVertices.translucent in the dumps is the number to compare across meshing
 # changes; the screenshots show whether
 # water and glass still blend correctly.
@@ -85,5 +86,14 @@ state glass_water
 # layers shows in far more sections than at spawn: 333 of 2160 with LOD
 # generation off, against 8 of 1944.
 lod_mesh_check lod_check
+
+# Dives, then surfaces: the renderer must be told that the eye is in water, and
+# then that it is not. State only, no screenshot, so no golden image is needed.
+/tp -5608 -21.6 -2168
+wait loaded
+state under_water
+/tp -5608 40 -2168
+wait frames 2
+state surfaced
 
 quit

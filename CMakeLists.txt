@@ -150,6 +150,7 @@ add_executable(${PROJECT_NAME}
   src/render/lod_settings.c
   src/render/gl_mesh_arena.c
   src/render/camera.c
+  src/render/eye_medium.c
   src/ui/hud.c
   src/ui/ui.c
   src/ui/draw_list.c

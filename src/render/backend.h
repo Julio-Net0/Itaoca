@@ -52,6 +52,15 @@ typedef struct {
   float FovY;
 } RenderCamera;
 
+// What the camera is inside of. In air (Distance 0) the frame is drawn as
+// usual. In a medium everything fades to Color with the distance from the
+// camera in every direction, is gone at Distance blocks, and the background is
+// Color too.
+typedef struct {
+  float Distance;
+  float Color[3];
+} RenderMedium;
+
 // Lifecycle (GPU resources, shaders, texture atlas).
 void RenderBackendInit(void);
 void RenderBackendShutdown(void);
@@ -200,6 +209,11 @@ const RenderCapabilities *RenderGetCapabilities(void);
 
 // Whether LOD is drawn this run.
 bool RenderLodActive(void);
+
+// The medium of the frames from the next RenderBeginFrame on. Independent of the
+// LOD and of its fog setting, which show again as they were once it is air.
+void RenderSetMedium(const RenderMedium *Medium);
+const RenderMedium *RenderGetMedium(void);
 
 // The LOD's edge fog at runtime: on or off, and the distance in blocks where
 // it reaches the sky colour (it starts a quarter before).

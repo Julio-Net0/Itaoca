@@ -154,6 +154,8 @@ typedef struct {
   GLint ViewProj;
   GLint CameraBlock;
   GLint CameraFrac;
+  GLint MediumDistance;
+  GLint MediumColor;
 } LodProgram;
 
 // The fog every LOD shader applies (see lod_opaque.frag).
@@ -321,6 +323,8 @@ static LodProgram LoadLodProgram(const char *FragmentPath, const LodFog *Fog,
   Result.ViewProj = glGetUniformLocation(Result.Program, "uViewProj");
   Result.CameraBlock = glGetUniformLocation(Result.Program, "uCameraBlock");
   Result.CameraFrac = glGetUniformLocation(Result.Program, "uCameraFrac");
+  Result.MediumDistance = glGetUniformLocation(Result.Program, "uMediumDistance");
+  Result.MediumColor = glGetUniformLocation(Result.Program, "uMediumColor");
   glUseProgram(Result.Program);
   glUniform1i(glGetUniformLocation(Result.Program, "uBlockArray"), BLOCK_UNIT);
   glUniform1i(glGetUniformLocation(Result.Program, "uCoverage"), COVERAGE_UNIT);
@@ -1299,6 +1303,23 @@ void GlLodSetFog(bool Enabled, float End) {
   SetProgramFog(State->Opaque.Program, Enabled, End);
   SetProgramFog(State->Border.Program, Enabled, End);
   SetProgramFog(State->Translucent.Program, Enabled, End);
+  glUseProgram(0);
+}
+
+static void SetProgramMedium(const LodProgram *Program, const RenderMedium *Medium) {
+  glUseProgram(Program->Program);
+  glUniform1f(Program->MediumDistance, Medium->Distance);
+  glUniform3fv(Program->MediumColor, 1, Medium->Color);
+}
+
+void GlLodSetMedium(const RenderMedium *Medium) {
+  const GlLodState *State = GetLodState();
+  if (!State->Active) {
+    return;
+  }
+  SetProgramMedium(&State->Opaque, Medium);
+  SetProgramMedium(&State->Border, Medium);
+  SetProgramMedium(&State->Translucent, Medium);
   glUseProgram(0);
 }
 
