@@ -1548,6 +1548,64 @@ static bool TestClipmap(const TestBlocks *B) {
   return Passed;
 }
 
+// Takes the content of an evicted section, as the disk cache's hook does.
+static void TakeEvicted(void *User, LodStoreKey Key, LodSection *Section) {
+  (void)Key;
+  int *Taken = (int *)User;
+  LodSection Held;
+  LodSectionInit(&Held);
+  LodSectionAdoptContent(&Held, Section);
+  LodSectionFree(&Held);
+  (*Taken)++;
+}
+
+// Evicting sections that are still hot must take them out of the hot count,
+// also when the evict hook moves their content out: a count that never returns
+// to 0 keeps the ingest busy in every frame.
+static bool TestHotEviction(const TestBlocks *B) {
+  LodStoreConfig Config;
+  LodStoreDefaultConfig(&Config);
+  LodPatch8 Stone;
+  FillPatch(&Stone, LOD_VOXEL_AIR);
+  Stone.Voxels[0] = Solid(B->Stone);
+  bool Passed = true;
+  for (int Hooked = 0; Hooked < 2 && Passed; Hooked++) {
+    LodStore Store;
+    if (!Check(LodStoreInit(&Store, &Config), "store allocation")) {
+      return false;
+    }
+    int Taken = 0;
+    if (Hooked != 0) {
+      LodStoreSetEvictHook(&Store, TakeEvicted, &Taken);
+    }
+    // The second round writes at the new anchor, over the stale list entries.
+    int Evicted = 0;
+    for (int Round = 0; Round < 2 && Passed; Round++) {
+      int Centre = Round * FAR_CHUNK;
+      LodStoreSetAnchor(&Store, Centre, 0, Centre);
+      Passed = Check(LodStoreWritePatchDeferred(&Store, 1, Centre, 0, Centre, &Stone,
+                                                LOD_ORIGIN_INGESTED) ==
+                             LOD_WRITE_APPLIED &&
+                         LodStoreFlushSome(&Store, LOD_MAX_LEVEL),
+                     "hot write before an eviction") &&
+               Check(Store.HotLive > 0 && Store.HotLive == Store.Count,
+                     "every written section is hot");
+      Evicted += Store.Count;
+      LodStoreSetAnchor(&Store, Centre + FAR_CHUNK, 0, Centre + FAR_CHUNK);
+      Passed = Passed && Check(Store.Count == 0 && Store.HotLive == 0,
+                               "evicting hot sections empties the hot count") &&
+               Check(Store.HeapBytes == 0, "evicted hot sections leave no bytes");
+    }
+    Passed = Passed && Check(Taken == ((Hooked != 0) ? Evicted : 0),
+                             "the hook got every evicted section");
+    LodStoreFree(&Store);
+  }
+  if (Passed) {
+    Ok("evicting hot sections empties the hot count, with and without a hook");
+  }
+  return Passed;
+}
+
 // ---------------------------------------------------------------------------
 
 static void FreeScratch(LodTestScratch *S) {
@@ -1585,7 +1643,8 @@ bool RunLodSelfTest(void) {
            TestDeferredEqualsImmediate(&S) && TestHotSections(&S) &&
            TestEditPropagation(&S.Blocks, S.RealBase) &&
            TestIncrementalEqualsRebuild(&S) && TestPrecedence(&S) &&
-           TestClipmap(&S.Blocks) && RunLodGenSelfTest() && RunLodCacheSelfTest();
+           TestClipmap(&S.Blocks) && TestHotEviction(&S.Blocks) &&
+           RunLodGenSelfTest() && RunLodCacheSelfTest();
   FreeScratch(&S);
   return Passed;
 }

@@ -213,11 +213,18 @@ bool LodStoreInit(LodStore *Store, const LodStoreConfig *Config) {
   return true;
 }
 
-static void FreeSlotSection(LodStore *Store, LodStoreSlot *Slot) {
-  Store->HeapBytes -= LodSectionHeapBytes(Slot->Section);
-  if (Slot->Section->Hot) {
+// Takes a section out of the hot count. Its entry in the Hot list goes stale
+// and is skipped when the compaction reaches it.
+static void DropHot(LodStore *Store, LodSection *Section) {
+  if (Section->Hot) {
+    Section->Hot = false;
     Store->HotLive--;
   }
+}
+
+static void FreeSlotSection(LodStore *Store, LodStoreSlot *Slot) {
+  Store->HeapBytes -= LodSectionHeapBytes(Slot->Section);
+  DropHot(Store, Slot->Section);
   LodSectionFree(Slot->Section);
   free(Slot->Section);
   Slot->Section = NULL;
@@ -475,8 +482,10 @@ static void EvictOutOfRange(LodStore *Store) {
         UnlinkFromParent(Store, Slot->Level, Slot->X, Slot->Y, Slot->Z);
       }
       if (Store->EvictHook != NULL && Slot->Section->Unsaved) {
-        // The hook may take the storage, so the byte count follows what is
+        // The hook may take the content, which resets the section: the hot
+        // flag is counted out before it, and the byte count follows what is
         // left for FreeSlotSection to subtract.
+        DropHot(Store, Slot->Section);
         Store->HeapBytes -= LodSectionHeapBytes(Slot->Section);
         Store->EvictHook(Store->EvictUser, Key, Slot->Section);
         Store->HeapBytes += LodSectionHeapBytes(Slot->Section);
