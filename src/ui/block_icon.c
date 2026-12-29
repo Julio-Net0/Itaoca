@@ -10,6 +10,14 @@
 #define BLOCK_ICON_SHADE_RIGHT 200U
 #define BLOCK_ICON_ALPHA 255U
 
+// How far the UVs of an icon stay inside its atlas cell, as a fraction of the
+// cell: 1/64 of a texel for a 16-texel tile. At odd GUI scales a column of
+// pixel centres falls exactly on the edge between two texels, and the rounding
+// of the UV, which changes with the tile's place in the atlas, would pick
+// either one. The inset moves those centres off the edge, and keeps an icon at
+// a fractional pointer position from reading the next tile.
+#define BLOCK_ICON_UV_INSET (1.0F / 1024.0F)
+
 typedef struct {
   float U0;
   float V0;
@@ -29,7 +37,8 @@ static IconUV GetTileUV(int TextureIndex) {
   int Row = TextureIndex / Grid;
   float U = (float)Column * Cell;
   float V = (float)Row * Cell;
-  return (IconUV){U, V, U + Cell, V + Cell};
+  float Inset = Cell * BLOCK_ICON_UV_INSET;
+  return (IconUV){U + Inset, V + Inset, U + Cell - Inset, V + Cell - Inset};
 }
 
 static Color8 ShadeFace(Color8 Tint, unsigned int Shade) {
