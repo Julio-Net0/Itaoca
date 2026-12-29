@@ -31,10 +31,5 @@ screenshot spawn_wireframe
 # depend on the section meshed before it.
 lod_mesh_check lod_check
 
-# Once every wanted LOD column is in, nothing near enough to refine may still
-# be drawn coarse, the sections across the edge of the LOD distance included.
-wait lod_gen
-state lod_settled
-
 quit
 

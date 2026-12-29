@@ -849,6 +849,8 @@ def verify_spawn_overview(out_dir: Path, _run_log: str, render_distance: int) ->
 
     assert_lod_tint_reuse(out_dir, "spawn_overview")
 
+
+def verify_lod_edge(out_dir: Path, _run_log: str, _render_distance: int) -> None:
     lod = load_json(out_dir / "lod_settled.json")["lod"]
     if lod["drawn"] and lod["genEnabled"]:
         require(lod["genIdle"] is True, "lod_settled.json: the LOD fill is not idle")
@@ -1915,6 +1917,7 @@ Verifier = Callable[[Path, str, int], None]
 SCENARIOS: tuple[tuple[str, str, Verifier, int], ...] = (
     ("smoke", "scripts/smoke.mgs", verify_smoke, 0),
     ("spawn_overview", "scripts/spawn_overview.mgs", verify_spawn_overview, 0),
+    ("lod_edge", "scripts/lod_edge.mgs", verify_lod_edge, 0),
     ("loaded", "scripts/loaded.mgs", verify_loaded, 0),
     ("interact", "scripts/interact.mgs", verify_interact, 0),
     ("inventory", "scripts/inventory.mgs", verify_inventory, 0),
@@ -2284,6 +2287,14 @@ def main() -> int:
         help="OpenGL version cap forwarded to Itaoca as --gl-max (applied before --gl-tier).",
     )
     parser.add_argument(
+        "--skip",
+        action="append",
+        choices=[scenario[0] for scenario in SCENARIOS],
+        default=[],
+        metavar="SCENARIO",
+        help="Scripted scenario to leave out; may be given more than once.",
+    )
+    parser.add_argument(
         "--lod-gen",
         choices=("on", "off"),
         default=None,
@@ -2423,6 +2434,9 @@ def main() -> int:
     for name, script_rel, verifier, min_timeout in SCENARIOS:
         sys.stdout.write(f"  -> {name:<16} ({script_rel}) ... ")
         sys.stdout.flush()
+        if name in args.skip:
+            print("SKIPPED (--skip)")
+            continue
         try:
             elapsed = run_scenario(
                 binary=binary,
@@ -2476,7 +2490,11 @@ def main() -> int:
         print(f"Golden manifest written to {manifest_path}")
 
     total_elapsed = time.monotonic() - total_start
-    print(f"All {len(SCENARIOS) + 4} regression scenarios passed in {total_elapsed:.2f}s.")
+    skipped = f", {len(set(args.skip))} skipped" if args.skip else ""
+    print(
+        f"All {len(SCENARIOS) + 4 - len(set(args.skip))} regression scenarios passed "
+        f"in {total_elapsed:.2f}s{skipped}."
+    )
     return 0
 
 

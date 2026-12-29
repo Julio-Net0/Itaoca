@@ -1,0 +1,19 @@
+# LOD sections across the edge of the LOD distance.
+#
+#   ./build/Itaoca.exe --script scripts/lod_edge.mgs
+#
+# Writes automation_out/lod_settled.json. Once every wanted LOD column is in,
+# nothing near enough to refine may still be drawn coarse, the sections across
+# the edge of the LOD distance included.
+#
+# The fill hands out its work once per frame, so the wait takes a few seconds
+# on a GPU, but many minutes at the few frames per second of a software
+# renderer. The Linux CI therefore skips this scenario (--skip lod_edge).
+/noclip 1
+/tp ~ ~40 ~
+look 0 -20
+wait loaded
+wait lod_gen
+state lod_settled
+
+quit

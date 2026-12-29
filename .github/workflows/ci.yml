@@ -265,12 +265,15 @@ jobs:
 
       # Once on the render tier the driver selects (multi-draw indirect on
       # llvmpipe), and once capped at tier 1, so the baseline multi-draw path
-      # that drivers without draw indirect use is exercised too.
+      # that drivers without draw indirect use is exercised too. lod_edge waits
+      # for the whole LOD fill, which takes many minutes at the few frames per
+      # second of llvmpipe; the local gates run it.
       - name: Run regression suite (driver-selected tier)
         run: >
           xvfb-run -a -s "-screen 0 1920x1080x24"
           python3 scripts/run_regression.py
           --binary dist/Itaoca-linux-x86_64/Itaoca
+          --skip lod_edge
 
       - name: Run regression suite (tier 1)
         run: >
@@ -278,6 +281,7 @@ jobs:
           python3 scripts/run_regression.py
           --binary dist/Itaoca-linux-x86_64/Itaoca
           --gl-tier 1
+          --skip lod_edge
           --out-root automation_out_tier1
 
   # Rolling build of master, published under a fixed tag so its download URLs
