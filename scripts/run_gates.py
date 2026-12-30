@@ -127,10 +127,12 @@ LOG_MASKS: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ("ratio", re.compile(r"\b\d+(?:\.\d+)?x\b"), "<x>"),
 )
 # Lines left out of the comparison, since their count depends on timing: logged
-# once per settle edge the polling happens to see, or at most once per period.
+# once per settle edge the polling happens to see, at most once per period, or
+# only while another thread still blocks the file.
 DROPPED_LINES: tuple[str, ...] = (
     "WORLD: generation settle counters agree with the volume walk",
     "WORLD_SAVE: could not ",
+    "LOD_CACHE: could not write lod_cache_selftest.tmp/unreadable/",
 )
 FAIL_LINE = re.compile(r"\b[A-Z_]+_TEST: FAIL\b.*")
 

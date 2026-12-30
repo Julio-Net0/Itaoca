@@ -735,13 +735,23 @@ static bool ColumnUnsaved(int Count) {
   return Passed;
 }
 
-static bool OpenSaves(const char *Dir) {
+// Replaces the server's workers with one that runs the saves. *OutThreads is
+// how many CloseSaves must bring back.
+static bool OpenSaves(const char *Dir, int *OutThreads) {
+  *OutThreads = ChunkWorkerThreadCount();
+  CloseChunkWorker();
+  SetChunkWorkerLodRunner(RunSaveJob);
+  InitChunkWorker(1, SAVE_RENDER_DISTANCE);
   return LodIngestInit(SAVE_RENDER_DISTANCE, 0, 1) && LodPersistInit(Dir, TEST_SEED);
 }
 
-static void CloseSaves(void) {
+static void CloseSaves(int Threads) {
+  // First, since the shutdown writes the jobs left itself.
+  CloseChunkWorker();
   LodPersistShutdown();
   LodIngestShutdown();
+  SetChunkWorkerLodRunner((LodJobRunner)0);
+  InitChunkWorker(Threads, SAVE_RENDER_DISTANCE);
 }
 
 static bool PersistedColumnIs(LodCacheEntry *Read, int X, int Z, int Count,
@@ -759,9 +769,8 @@ static bool TestFailedSave(LodVoxel *Grid, LodCacheEntry *Read) {
   char Path[LOD_CACHE_PATH_CAPACITY];
   snprintf(Dir, sizeof(Dir), "%s/failed", SCRATCH_DIR);
   snprintf(Path, sizeof(Path), "%s/l1.0.0.lod", Dir);
-  SetChunkWorkerLodRunner(RunSaveJob);
-  InitChunkWorker(1, SAVE_RENDER_DISTANCE);
-  bool Passed = Check(OpenSaves(Dir) && OsMakeDirectories(Path), "failed-save setup");
+  int Threads = 0;
+  bool Passed = Check(OpenSaves(Dir, &Threads) && OsMakeDirectories(Path), "failed-save setup");
   LodIngestUpdate(0, 0, 0, SAVE_RENDER_DISTANCE);
   LodPersistStats Stats = {0};
   LodPersistStats Later = {0};
@@ -821,7 +830,7 @@ static bool TestFailedSave(LodVoxel *Grid, LodCacheEntry *Read) {
   Passed = Passed && Check(Stats.PendingSections <= PARKED_MOST && Stats.SaveFailures > 0U &&
                                (int)Stats.SaveFailures == Written - Stats.PendingSections,
                            "parked sections are bounded and the rest counted");
-  CloseSaves();
+  CloseSaves(Threads);
 
   // A section given up keeps its column from being marked.
   LodCache *Cache = Passed ? OpenDefault(Dir, true) : NULL;
@@ -836,8 +845,6 @@ static bool TestFailedSave(LodVoxel *Grid, LodCacheEntry *Read) {
            Check(WriteGenerated(Cache, Grid, 1, 1, 2) && ColumnIs(Cache, Read, 1, 2, true),
                  "the column is marked once the section is written");
   LodCacheClose(Cache);
-  CloseChunkWorker();
-  SetChunkWorkerLodRunner((LodJobRunner)0);
   if (Passed) {
     LogInfo("LOD_TEST: ok failed saves are retried, bounded and never leave a "
             "false mark (%llu given up)",
@@ -851,9 +858,8 @@ static bool TestFailedSave(LodVoxel *Grid, LodCacheEntry *Read) {
 static bool TestTallColumn(LodVoxel *Grid, LodCacheEntry *Read) {
   char Dir[LOD_CACHE_PATH_CAPACITY];
   snprintf(Dir, sizeof(Dir), "%s/tall", SCRATCH_DIR);
-  SetChunkWorkerLodRunner(RunSaveJob);
-  InitChunkWorker(1, SAVE_RENDER_DISTANCE);
-  bool Passed = Check(OpenSaves(Dir), "tall-column setup");
+  int Threads = 0;
+  bool Passed = Check(OpenSaves(Dir, &Threads), "tall-column setup");
   LodIngestUpdate(0, 0, 0, FLOOD_RENDER_DISTANCE);
   // Swept in column order within the region, so the tall one comes last.
   for (int Column = 0; Passed && Column < FULL_COLUMNS; Column++) {
@@ -879,9 +885,7 @@ static bool TestTallColumn(LodVoxel *Grid, LodCacheEntry *Read) {
   Passed = Passed && Check(PersistedColumnIs(Read, TALL_COLUMN, 0,
                                              LOD_CACHE_MAX_COLUMN_SECTIONS, true),
                            "a column made tall by air reads back without the air on top");
-  CloseSaves();
-  CloseChunkWorker();
-  SetChunkWorkerLodRunner((LodJobRunner)0);
+  CloseSaves(Threads);
   if (Passed) {
     LogInfo("LOD_TEST: ok full save jobs and columns taller than a read are saved");
   }
