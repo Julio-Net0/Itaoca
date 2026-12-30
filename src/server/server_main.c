@@ -8,6 +8,7 @@
 #include "server/noise_selftest.h"
 #include "server/persistence_fault_selftest.h"
 #include "server/persistence_selftest.h"
+#include "server/prefab_selftest.h"
 #include "server/protocol_selftest.h"
 #include "server/worldgen_selftest.h"
 #include "server/server.h"
@@ -44,6 +45,7 @@ typedef struct {
   bool TestNoise;
   bool TestPersistence;
   bool TestLoadVolumes;
+  bool TestPrefab;
   const char *NoiseCdfDesc;
   const char *NoiseCdfOut;
   bool ShowHelp;
@@ -133,6 +135,7 @@ static ServerLaunchOptions ParseServerOptions(int Argc, char **Argv) {
       .TestNoise = false,
       .TestPersistence = false,
       .TestLoadVolumes = false,
+      .TestPrefab = false,
       .NoiseCdfDesc = (const char *)0,
       .NoiseCdfOut = (const char *)0,
       .ShowHelp = false,
@@ -181,6 +184,10 @@ static ServerLaunchOptions ParseServerOptions(int Argc, char **Argv) {
     }
     if (strcmp(Arg, "--test-load-volumes") == 0) {
       Options.TestLoadVolumes = true;
+      continue;
+    }
+    if (strcmp(Arg, "--test-prefab") == 0) {
+      Options.TestPrefab = true;
       continue;
     }
     if (strcmp(Arg, "--noise-cdf") == 0) {
@@ -362,6 +369,7 @@ static void PrintServerHelp(const char *ProgramName) {
       "  --test-noise                 Run noise toolkit self-test and bench\n"
       "  --test-persistence           Run chunk encoding and world save self-test\n"
       "  --test-load-volumes          Run chunk load volume self-test\n"
+      "  --test-prefab                Run prefab registry and stamp self-test\n"
       "  --noise-cdf <desc> <out>     Build a noise CDF quantile table\n",
       Name, MIN_RENDER_DISTANCE, MAX_RENDER_DISTANCE, CHUNK_WORKER_MAX_THREADS,
       MIN_CPU_SLOWDOWN, MAX_CPU_SLOWDOWN,
@@ -407,6 +415,10 @@ int main(int Argc, char **Argv) {
     return RunNoiseCdfBuilder(Options.NoiseCdfDesc, Options.NoiseCdfOut)
                ? EXIT_SUCCESS
                : EXIT_FAILURE;
+  }
+  // Replaces prefabs under threads of its own, so no server may use them.
+  if (Options.TestPrefab) {
+    return RunPrefabSelfTest() ? EXIT_SUCCESS : EXIT_FAILURE;
   }
 
   ServerState Server = {0};

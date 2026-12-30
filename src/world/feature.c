@@ -544,9 +544,8 @@ void FeatureMemoNewEpoch(void) {
   }
 }
 
-// The registry is a fixed array, so a prefab's index is its offset in it.
 static int PrefabIndexOf(const Prefab *Structure) {
-  return (Structure != NULL) ? (int)(Structure - GetPrefabByIndex(0)) : -1;
+  return (Structure != NULL) ? Structure->Index : -1;
 }
 
 // Slot of a cell in a square window of Side cells, a power of two.
@@ -624,7 +623,9 @@ static bool ResolveCandidate(int CellX, int CellZ, uint64_t Seed,
                              ColumnCache *Cache, StructureCandidate *Out) {
   static _Thread_local CandidateMemoEntry
       SMemo[CANDIDATE_WINDOW_CELLS * CANDIDATE_WINDOW_CELLS];
-  uint32_t Epoch = atomic_load_explicit(&SCandidateEpoch, memory_order_relaxed);
+  // Acquire: a thread that sees the epoch a recapture opened also sees the
+  // prefab it published, so the old one is never kept under the new epoch.
+  uint32_t Epoch = atomic_load_explicit(&SCandidateEpoch, memory_order_acquire);
   CandidateMemoEntry *Entry =
       &SMemo[WindowSlot(CellX, CellZ, CANDIDATE_WINDOW_CELLS)];
   if (Entry->Epoch != Epoch || Entry->CellX != CellX ||

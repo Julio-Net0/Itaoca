@@ -58,7 +58,15 @@ typedef struct {
 
 // Compiled, renderer-free prefab: dimensions plus a flat heap array of occupied
 // cells. No palette strings or cJSON nodes are retained after load.
-typedef struct {
+//
+// Never written once registered, so chunk and LOD workers read it without a
+// lock: registering the name again publishes a new Prefab at the same index and
+// keeps this one, which a worker may still be stamping, valid and unchanged.
+typedef struct Prefab {
+  // Place in the registry, shared by every version of the prefab.
+  int Index;
+  // The version this one took the place of, NULL for the first.
+  struct Prefab *Replaced;
   char Name[MAX_PREFAB_NAME_SIZE];
   int SizeX;
   int SizeY;
@@ -87,12 +95,16 @@ typedef struct {
   PrefabCanopy Canopy;
 } Prefab;
 
+// Empties the registry and frees every prefab, replaced ones included: only
+// while no chunk worker runs.
 void InitPrefabRegistry(void);
 void LoadAllPrefabs(const char *DirectoryPath);
 
 // Parse, compile, and register a single prefab JSON file into the runtime
 // registry. Replaces an existing prefab of the same name in place, otherwise
-// appends a new entry. Returns true on success.
+// appends a new entry. Returns true on success; on failure the registry is as
+// it was. Safe while workers read the registry, but only one thread at a time
+// may register.
 bool RegisterPrefabFile(const char *FilePath);
 const Prefab *GetPrefab(const char *Name);
 const Prefab *GetPrefabByIndex(int Index);

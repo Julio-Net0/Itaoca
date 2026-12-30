@@ -7,6 +7,7 @@
 #include "core/fileio.h"
 #include "core/utils.h"
 #include "core/log.h"
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -21,63 +22,48 @@ enum {
   MAX_CANOPY_KINDS = 8
 };
 
-static Prefab *GetPrefabRegistry(void) {
-  static Prefab SPrefabRegistry[MAX_PREFABS];
+// One pointer per prefab, NULL past the last. A release store publishes a
+// finished Prefab, so an acquire load sees all of it.
+static _Atomic(Prefab *) *GetPrefabRegistry(void) {
+  static _Atomic(Prefab *) SPrefabRegistry[MAX_PREFABS];
   return SPrefabRegistry;
 }
 
-static int *GetPrefabCountPtr(void) {
-  static int SPrefabCount = 0;
+// Raised after the slot it covers is published.
+static _Atomic int *GetPrefabCountPtr(void) {
+  static _Atomic int SPrefabCount = 0;
   return &SPrefabCount;
 }
 
 void InitPrefabRegistry(void) {
-  Prefab *Registry = GetPrefabRegistry();
+  _Atomic(Prefab *) *Registry = GetPrefabRegistry();
+  atomic_store(GetPrefabCountPtr(), 0);
   for (int Idx = 0; Idx < MAX_PREFABS; Idx++) {
-    if (Registry[Idx].Cells != NULL) {
-      free(Registry[Idx].Cells);
+    Prefab *Version = atomic_exchange(&Registry[Idx], (Prefab *)NULL);
+    while (Version != NULL) {
+      Prefab *Older = Version->Replaced;
+      free(Version->Cells);
+      free(Version);
+      Version = Older;
     }
-    Registry[Idx].Name[0] = '\0';
-    Registry[Idx].SizeX = 0;
-    Registry[Idx].SizeY = 0;
-    Registry[Idx].SizeZ = 0;
-    Registry[Idx].OriginX = 0;
-    Registry[Idx].OriginY = 0;
-    Registry[Idx].OriginZ = 0;
-    Registry[Idx].Cells = NULL;
-    Registry[Idx].CellCount = 0;
-    Registry[Idx].HasOrigin = false;
-    Registry[Idx].AllowRotation = true;
-    Registry[Idx].AllowMirror = true;
-    Registry[Idx].Canopy = (PrefabCanopy){0};
   }
-  *GetPrefabCountPtr() = 0;
 }
 
 const Prefab *GetPrefab(const char *Name) {
-  if (Name == NULL) {
-    return NULL;
-  }
-
-  Prefab *Registry = GetPrefabRegistry();
-  int Count = *GetPrefabCountPtr();
-  for (int Idx = 0; Idx < Count; Idx++) {
-    if (CompareString(Registry[Idx].Name, Name) == 0) {
-      return &Registry[Idx];
-    }
-  }
-
-  return NULL;
+  return GetPrefabByIndex(GetPrefabIndexByName(Name));
 }
 
 const Prefab *GetPrefabByIndex(int Index) {
-  if (Index < 0 || Index >= *GetPrefabCountPtr()) {
+  if (Index < 0 || Index >= MAX_PREFABS) {
     return NULL;
   }
-  return &GetPrefabRegistry()[Index];
+  return atomic_load_explicit(&GetPrefabRegistry()[Index],
+                              memory_order_acquire);
 }
 
-int GetLoadedPrefabsCount(void) { return *GetPrefabCountPtr(); }
+int GetLoadedPrefabsCount(void) {
+  return atomic_load_explicit(GetPrefabCountPtr(), memory_order_acquire);
+}
 
 // Read three positive axis sizes from the "size" array. Returns false on any
 // malformed or out-of-range value.
@@ -411,10 +397,9 @@ static PrefabCanopy MeasureCanopy(const Prefab *PrefabVal) {
 
 // Locate a registered prefab slot by name. Returns its index, or -1 if absent.
 static int FindPrefabSlot(const char *Name) {
-  Prefab *Registry = GetPrefabRegistry();
-  int Count = *GetPrefabCountPtr();
+  int Count = GetLoadedPrefabsCount();
   for (int Idx = 0; Idx < Count; Idx++) {
-    if (CompareString(Registry[Idx].Name, Name) == 0) {
+    if (CompareString(GetPrefabByIndex(Idx)->Name, Name) == 0) {
       return Idx;
     }
   }
@@ -532,48 +517,59 @@ bool RegisterPrefabFile(const char *FilePath) {
   }
 
   // Replace an existing prefab of the same name in place, otherwise append a
-  // new slot. Replacing frees the old cell array first.
-  Prefab *Registry = GetPrefabRegistry();
-  int *CountPtr = GetPrefabCountPtr();
+  // new slot.
   int SlotIndex = FindPrefabSlot(NameItem->valuestring);
   bool Replacing = (SlotIndex >= 0);
 
   if (Replacing == false) {
-    if (*CountPtr >= MAX_PREFABS) {
+    SlotIndex = GetLoadedPrefabsCount();
+    if (SlotIndex >= MAX_PREFABS) {
       LogWarn("PREFAB: registry full, skipping %s", FilePath);
       free(Cells);
       cJSON_Delete(Json);
       free(FileContent);
       return false;
     }
-    SlotIndex = *CountPtr;
   }
 
-  Prefab *Slot = &Registry[SlotIndex];
-  if (Replacing && Slot->Cells != NULL) {
-    free(Slot->Cells);
+  Prefab *Fresh = (Prefab *)malloc(sizeof(Prefab));
+  if (Fresh == NULL) {
+    LogError("PREFAB: out of memory registering %s", FilePath);
+    free(Cells);
+    cJSON_Delete(Json);
+    free(FileContent);
+    return false;
   }
-  SafeStrncpy(Slot->Name, NameItem->valuestring, MAX_PREFAB_NAME_SIZE);
-  Slot->SizeX = SizeX;
-  Slot->SizeY = SizeY;
-  Slot->SizeZ = SizeZ;
-  Slot->OriginX = OriginX;
-  Slot->OriginY = OriginY;
-  Slot->OriginZ = OriginZ;
-  Slot->Cells = Cells;
-  Slot->CellCount = CellCount;
-  Slot->HasOrigin = HasOrigin;
-  Slot->AllowRotation =
-      ParseOptionalBool(AllowRotationItem, "allowRotation", FilePath);
-  Slot->AllowMirror = ParseOptionalBool(AllowMirrorItem, "allowMirror", FilePath);
-  ParseWaterKeys(Json, FilePath, Slot);
-  Slot->Canopy = MeasureCanopy(Slot);
+  _Atomic(Prefab *) *Slot = &GetPrefabRegistry()[SlotIndex];
+  *Fresh = (Prefab){
+      .Index = SlotIndex,
+      .Replaced = atomic_load_explicit(Slot, memory_order_relaxed),
+      .SizeX = SizeX,
+      .SizeY = SizeY,
+      .SizeZ = SizeZ,
+      .OriginX = OriginX,
+      .OriginY = OriginY,
+      .OriginZ = OriginZ,
+      .Cells = Cells,
+      .CellCount = CellCount,
+      .HasOrigin = HasOrigin,
+      .AllowRotation =
+          ParseOptionalBool(AllowRotationItem, "allowRotation", FilePath),
+      .AllowMirror =
+          ParseOptionalBool(AllowMirrorItem, "allowMirror", FilePath)};
+  SafeStrncpy(Fresh->Name, NameItem->valuestring, MAX_PREFAB_NAME_SIZE);
+  ParseWaterKeys(Json, FilePath, Fresh);
+  Fresh->Canopy = MeasureCanopy(Fresh);
+
+  // Workers may be reading the registry: nothing writes to Fresh from here on.
+  atomic_store_explicit(Slot, Fresh, memory_order_release);
   if (Replacing == false) {
-    (*CountPtr)++;
+    atomic_store_explicit(GetPrefabCountPtr(), SlotIndex + 1,
+                          memory_order_release);
   }
 
   LogInfo("PREFAB: %s '%s' (%dx%dx%d, %d cells)",
-          Replacing ? "Replaced" : "Loaded", Slot->Name, SizeX, SizeY, SizeZ,
+          Replacing ? "Replaced" : "Loaded", Fresh->Name, SizeX, SizeY, SizeZ,
           CellCount);
 
   cJSON_Delete(Json);
@@ -780,7 +776,7 @@ void LoadAllPrefabs(const char *DirectoryPath) {
     }
   }
 
-  int LoadedCount = *GetPrefabCountPtr();
+  int LoadedCount = GetLoadedPrefabsCount();
   if (LoadedCount == 0) {
     LogWarn("PREFAB: No valid prefab loaded from %s", Path);
   } else {

@@ -10,9 +10,9 @@ assets/ (--new defaults to build). The steps:
 
 1. Self-tests of both builds, base and new at the same time: worldgen and lod at
    the regression seed, seed 1 and seed 20261201, then light, noise,
-   persistence, protocol and load volumes, read-only, each build from a copy of
-   its own. A test fails when its exit code differs between the builds, when its
-   log differs from base's once timing values are masked (LOG_MASKS,
+   persistence, protocol, load volumes and prefab, read-only, each build from a
+   copy of its own. A test fails when its exit code differs between the builds,
+   when its log differs from base's once timing values are masked (LOG_MASKS,
    DROPPED_LINES), when it fails and is not in KNOWN_FAILURES, or when it exits
    with 0 without its "<NAME>_TEST: PASS" line or without what run_regression.py
    also expects of it (check_selftest_log). A test whose flag base's --help does
@@ -75,6 +75,7 @@ SELF_TESTS: tuple[tuple[str, str | None], ...] = (
     ("--test-persistence", None),
     ("--test-protocol", None),
     ("--test-load-volumes", None),
+    ("--test-prefab", None),
 )
 SELF_TEST_TIMEOUT = 900
 # The "<NAME>_TEST: PASS" line each self-test ends with.
@@ -86,6 +87,7 @@ PASS_MARKERS: dict[str, str] = {
     "--test-persistence": "PERSISTENCE_TEST",
     "--test-protocol": "PROTOCOL_TEST",
     "--test-load-volumes": "LOAD_VOLUME_TEST",
+    "--test-prefab": "PREFAB_TEST",
 }
 
 
