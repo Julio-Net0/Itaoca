@@ -852,6 +852,12 @@ static void ScanGreedyMask(FaceMaskData Mask[CHUNK_SIZE][CHUNK_SIZE],
             // opaque (see VoxelMeshLodSection).
             uint32_t FaceFlags = Flags;
             int OverlaySlot = GetFaceOverlay(Def, Fd->Face);
+            // Leaves are all or nothing: cut out, they write depth and are drawn
+            // near to far, instead of blending over each other far to near.
+            if (State->LodBiomes == NULL && Target == MESH_TARGET_TRANSLUCENT &&
+                !RenderBlockLayerSeeThrough(Origin->TexIndex)) {
+                Target = MESH_TARGET_CUTOUT;
+            }
             if (State->LodBiomes != NULL) {
                 if (Target == MESH_TARGET_TRANSLUCENT &&
                     !RenderBlockLayerSeeThrough(Origin->TexIndex)) {
