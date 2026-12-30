@@ -1680,13 +1680,14 @@ static uint32_t ChunkTieKey(int DeltaX, int DeltaY, int DeltaZ) {
 }
 
 // Insertion sort of each bucket's run of the counting-sorted order, by tie
-// key, moving each record with its key. Ends holds every bucket's end offset,
-// which is what the scatter left in the offsets. Keys are precomputed so the
+// key, moving each record with its key. Ends holds the end offset of buckets
+// First to Last, which is what the scatter left in the offsets; every record
+// lies in one of them. Keys are precomputed so the
 // sort reads no chunk: it runs before any draw is submitted, so its time adds
 // to the frame even when the GPU is the bottleneck.
-static void SortDistanceTies(int *Order, uint32_t *Keys, const int *Ends, const int *Counts) {
-    for (int B = 0; B < CHUNK_DISTANCE_BUCKETS; B++) {
-        int Start = Ends[B] - Counts[B];
+static void SortDistanceTies(int *Order, uint32_t *Keys, const int *Ends, int First, int Last) {
+    int Start = 0;
+    for (int B = First; B <= Last; B++) {
         for (int IdxI = Start + 1; IdxI < Ends[B]; IdxI++) {
             int Record = Order[IdxI];
             uint32_t Key = Keys[IdxI];
@@ -1699,6 +1700,7 @@ static void SortDistanceTies(int *Order, uint32_t *Keys, const int *Ends, const 
             Order[IdxJ + 1] = Record;
             Keys[IdxJ + 1] = Key;
         }
+        Start = Ends[B];
     }
 }
 
@@ -2527,6 +2529,9 @@ typedef struct {
     // Filled only when ties are ordered (scripted runs), else NULL.
     uint32_t *TieKeys;
     int *BucketCounts;
+    // The range of buckets counted into; First > Last while there is none.
+    int FirstBucket;
+    int LastBucket;
     int VisibleCount;
     int CameraChunkX;
     int CameraChunkY;
@@ -2540,6 +2545,8 @@ static void AppendVisibleChunk(CullSweep *S, int Record, int ChunkX, int ChunkY,
     Entry->Bucket = ChunkDistanceBucket(ChunkX - S->CameraChunkX, ChunkY - S->CameraChunkY,
                                         ChunkZ - S->CameraChunkZ);
     S->BucketCounts[Entry->Bucket]++;
+    if (Entry->Bucket < S->FirstBucket) { S->FirstBucket = Entry->Bucket; }
+    if (Entry->Bucket > S->LastBucket) { S->LastBucket = Entry->Bucket; }
     S->SetOrder[S->VisibleCount] = Record;
     if (S->TieKeys != NULL) {
         S->TieKeys[S->VisibleCount] = ChunkTieKey(ChunkX - S->CameraChunkX,
@@ -2788,10 +2795,10 @@ void DrawWorld(World *WorldVal, RenderCamera CameraVal) {
     bool StableOrder = GetDebugState()->StableDrawOrder;
 
     // Static: two arrays of CHUNK_DISTANCE_BUCKETS ints are too large for the
-    // stack, and only the render thread draws.
+    // stack, and only the render thread draws. BucketCounts is all zero
+    // between frames: the prefix sum below clears the counts it reads.
     static int BucketCounts[CHUNK_DISTANCE_BUCKETS];
     static int Offsets[CHUNK_DISTANCE_BUCKETS];
-    memset(BucketCounts, 0, sizeof(BucketCounts));
     int VisibleCount = 0;
     RenderableSet *Renderable = GetRenderableSet();
     RenderCullStats Stats = {
@@ -2845,6 +2852,8 @@ void DrawWorld(World *WorldVal, RenderCamera CameraVal) {
         .Visible = VisibleChunks,
         .SetOrder = SetOrder,
         .BucketCounts = BucketCounts,
+        .FirstBucket = CHUNK_DISTANCE_BUCKETS,
+        .LastBucket = -1,
         .VisibleCount = 0,
         .CameraChunkX = CameraChunkX,
         .CameraChunkY = CameraChunkY,
@@ -2863,18 +2872,23 @@ void DrawWorld(World *WorldVal, RenderCamera CameraVal) {
     PROFILE_END(SweepStart, PROFILE_CULL_SWEEP);
 
     // Counting sort walked from the near bucket up, so the output runs nearest
-    // to farthest. The translucent pass reads the same array backwards.
+    // to farthest. The translucent pass reads the same array backwards. Only
+    // the buckets in use are walked: most lie past the farthest visible chunk.
     int Running = 0;
-    for (int B = 0; B < CHUNK_DISTANCE_BUCKETS; B++) {
+    for (int B = Sweep.FirstBucket; B <= Sweep.LastBucket; B++) {
         Offsets[B] = Running;
         Running += BucketCounts[B];
+        BucketCounts[B] = 0;
     }
     for (int IdxI = 0; IdxI < VisibleCount; IdxI++) {
         int Pos = Offsets[VisibleChunks[IdxI].Bucket]++;
         NearToFar[Pos] = VisibleChunks[IdxI].Record;
         if (StableOrder) { NearToFarTieKeys[Pos] = VisibleTieKeys[IdxI]; }
     }
-    if (StableOrder) { SortDistanceTies(NearToFar, NearToFarTieKeys, Offsets, BucketCounts); }
+    if (StableOrder) {
+        SortDistanceTies(NearToFar, NearToFarTieKeys, Offsets, Sweep.FirstBucket,
+                         Sweep.LastBucket);
+    }
     RenderSetExactChunkOrder(StableOrder);
 
     // The solid and cutout passes are the ones the toggle governs; SetOrder is
@@ -2955,7 +2969,7 @@ void DrawWorld(World *WorldVal, RenderCamera CameraVal) {
     RenderBeginTranslucentPass();
 
     RenderBeginChunkPass(CHUNK_PASS_CUTOUT);
-    for (int IdxI = VisibleCount - 1; IdxI >= 0; IdxI--) {
+    for (int IdxI = VisibleCount; IdxI-- > 0;) {
         const RenderableRecord *Entry = &Renderable->Records[NearToFar[IdxI]];
         MeshHandle Mesh = Entry->Meshes[MESH_TARGET_TRANSLUCENT];
         if (Mesh == MESH_HANDLE_INVALID) { continue; }
