@@ -36,7 +36,7 @@ enum {
   LOD_VERTICES_PER_QUAD = 4,
   BLOCK_UNIT = 0,
   LOD_COLOR_UNIT = 1,
-  DEPTH_NEAR_UNIT = 2,
+  DEPTH_UNIT = 2,
   COVERAGE_UNIT = 3,
   ATTRIB_VERTEX = 0,
   ATTRIB_SECTION = 1,
@@ -158,6 +158,13 @@ typedef struct {
   GLint MediumColor;
 } LodProgram;
 
+// The uniforms of lod_translucent.frag's water.
+typedef struct {
+  GLint DepthTerms;
+  GLint EmptyDepth;
+  GLint Layer;
+} WaterUniforms;
+
 // The fog every LOD shader applies (see lod_opaque.frag).
 typedef struct {
   bool Enabled;
@@ -263,13 +270,16 @@ typedef struct {
   int PendingCount;
   int PendingCapacity;
 
-  // Copy of the default framebuffer's depth, the remap's input.
+  // Copy of the default framebuffer's depth, the remap's input. Water of the
+  // chunks reads it too (see GlFrameDepth).
   GLuint DepthCopyTex;
   GLuint FboCopy;
   // The LOD pass's own colour (zero alpha where it drew nothing) and depth,
-  // a texture so the Hi-Z pyramid can read it.
+  // a texture so the Hi-Z pyramid and water can read it.
   GLuint LodColorTex;
   GLuint DepthLodTex;
+  // What water reads of it on a driver without a texture barrier, else 0.
+  GLuint DepthReadTex;
   GLuint FboLod;
   int Width;
   int Height;
@@ -297,6 +307,10 @@ typedef struct {
   bool HizEnabled;
   bool ReversedZ;
   bool HasList;
+  // Set by GlLodDraw until the frame ends.
+  bool FrameDepthReady;
+  GlFrameDepth FrameDepth;
+  WaterUniforms Water;
 } GlLodState;
 
 static GlLodState *GetLodState(void) {
@@ -376,7 +390,7 @@ static HizProgram LoadHizProgram(void) {
   Result.Levels = glGetUniformLocation(Result.Program, "uHizLevels");
   Result.Reversed = glGetUniformLocation(Result.Program, "uReversed");
   glUseProgram(Result.Program);
-  glUniform1i(glGetUniformLocation(Result.Program, "uDepth"), DEPTH_NEAR_UNIT);
+  glUniform1i(glGetUniformLocation(Result.Program, "uDepth"), DEPTH_UNIT);
   glUseProgram(0);
   return Result;
 }
@@ -389,7 +403,7 @@ static void DeleteTargets(GlLodState *State) {
     }
   }
   GLuint Textures[] = {State->DepthCopyTex, State->LodColorTex,
-                       State->DepthLodTex, State->HizTex};
+                       State->DepthLodTex, State->DepthReadTex, State->HizTex};
   for (size_t Idx = 0; Idx < sizeof(Textures) / sizeof(Textures[0]); Idx++) {
     if (Textures[Idx] != 0) {
       glDeleteTextures(1, &Textures[Idx]);
@@ -398,6 +412,7 @@ static void DeleteTargets(GlLodState *State) {
   State->FboCopy = 0;
   State->FboLod = 0;
   State->DepthLodTex = 0;
+  State->DepthReadTex = 0;
   State->HizTex = 0;
   State->HizTop = 0;
   State->DepthCopyTex = 0;
@@ -448,7 +463,8 @@ static void CreateHizAtlas(GlLodState *State, int Width, int Height) {
 }
 
 // The depth copy matches the default framebuffer's 24/8 depth-stencil, which
-// a depth blit requires; the LOD depth is 32-bit float, read only by Hi-Z.
+// a depth blit requires; the LOD depth is 32-bit float, read by Hi-Z and by
+// water.
 static bool CreateTargets(GlLodState *State, int Width, int Height) {
   DeleteTargets(State);
   State->DepthCopyTex = CreateTargetTexture(
@@ -457,6 +473,10 @@ static bool CreateTargets(GlLodState *State, int Width, int Height) {
       CreateTargetTexture(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, Width, Height);
   State->DepthLodTex = CreateTargetTexture(GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT,
                                            GL_FLOAT, Width, Height);
+  if (GlCapsProcs()->TextureBarrier == NULL) {
+    State->DepthReadTex = CreateTargetTexture(
+        GL_DEPTH_COMPONENT32F, GL_DEPTH_COMPONENT, GL_FLOAT, Width, Height);
+  }
   if (State->HizEnabled) {
     CreateHizAtlas(State, Width, Height);
   }
@@ -872,7 +892,7 @@ bool GlLodInit(GLuint SharedIndexBuffer, const GlLodOptions *Options) {
   State->RemapReversed = glGetUniformLocation(State->RemapProgram, "uReversed");
   glUseProgram(State->RemapProgram);
   glUniform1i(glGetUniformLocation(State->RemapProgram, "uDepthNear"),
-              DEPTH_NEAR_UNIT);
+              DEPTH_UNIT);
   glUseProgram(0);
   // The fog reaches the sky colour at FogEnd and starts a quarter before it.
   LodFog Fog = {.Enabled = Options->Fog,
@@ -883,6 +903,15 @@ bool GlLodInit(GLuint SharedIndexBuffer, const GlLodOptions *Options) {
   State->Opaque = LoadLodProgram("assets/shaders/lod_opaque.frag", &Fog, false);
   State->Border = LoadLodProgram("assets/shaders/lod_border.frag", &Fog, true);
   State->Translucent = LoadLodProgram("assets/shaders/lod_translucent.frag", &Fog, false);
+  State->Water.DepthTerms =
+      glGetUniformLocation(State->Translucent.Program, "uDepthTerms");
+  State->Water.EmptyDepth =
+      glGetUniformLocation(State->Translucent.Program, "uEmptyDepth");
+  State->Water.Layer = glGetUniformLocation(State->Translucent.Program, "uWaterLayer");
+  glUseProgram(State->Translucent.Program);
+  glUniform1i(glGetUniformLocation(State->Translucent.Program, "uOpaqueDepth"),
+              DEPTH_UNIT);
+  glUseProgram(0);
   State->Cull = LoadCullProgram();
   if (State->HizEnabled) {
     State->Hiz = LoadHizProgram();
@@ -1045,6 +1074,7 @@ void GlLodEndFrame(void) {
     return;
   }
   State->Frame++;
+  State->FrameDepthReady = false;
   int Kept = 0;
   for (int Idx = 0; Idx < State->PendingCount; Idx++) {
     LodPendingRun Run = State->Pending[Idx];
@@ -1109,7 +1139,7 @@ static void RemapDepth(const GlLodState *State, float LodM10, float LodM14,
   glUniform2f(State->RemapNear, Frame->NearM10, Frame->NearM14);
   glUniform2f(State->RemapLod, LodM10, LodM14);
   glUniform1i(State->RemapReversed, State->ReversedZ ? 1 : 0);
-  glActiveTexture(GL_TEXTURE0 + DEPTH_NEAR_UNIT);
+  glActiveTexture(GL_TEXTURE0 + DEPTH_UNIT);
   glBindTexture(GL_TEXTURE_2D, State->DepthCopyTex);
   glBindVertexArray(State->RemapVao);
   glDrawArrays(GL_TRIANGLES, 0, FULLSCREEN_VERTICES);
@@ -1139,8 +1169,8 @@ static void EndLodDepth(const GlLodState *State) {
 // Lays the LOD's pixels over the default framebuffer and restores the frame's
 // state for the passes after it. The LOD target holds colour premultiplied by
 // its coverage alpha: opaque pixels (alpha 1) replace the frame exactly, empty
-// ones (alpha 0) leave it untouched, and blended water over nothing mixes
-// with whatever the frame holds there.
+// ones (alpha 0) leave it untouched, and blended ice or glass over nothing
+// mixes with whatever the frame holds there.
 static void CompositeOntoFrame(const GlLodState *State, const GlLodFrame *Frame) {
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glDisable(GL_DEPTH_TEST);
@@ -1439,7 +1469,7 @@ static void BuildHizPyramid(const GlLodState *State) {
   glUniform1i(State->Hiz.Top, State->HizTop);
   glUniform4iv(State->Hiz.Levels, HIZ_MAX_LEVELS, &State->HizLevels[0][0]);
   glUniform1i(State->Hiz.Reversed, State->ReversedZ ? 1 : 0);
-  glActiveTexture(GL_TEXTURE0 + DEPTH_NEAR_UNIT);
+  glActiveTexture(GL_TEXTURE0 + DEPTH_UNIT);
   glBindTexture(GL_TEXTURE_2D, State->DepthLodTex);
   glBindImageTexture(HIZ_IMAGE_UNIT, State->HizTex, 0, GL_FALSE, 0, GL_READ_WRITE,
                      GL_R32F);
@@ -1511,14 +1541,35 @@ static void DrawPhase(const GlLodState *State, const GlLodFrame *Frame,
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, BINDING_META, 0);
 }
 
+// Binds the opaque depth for water to read. The depth test uses it at the same
+// time, which is defined as long as nothing writes it: the caller has the mask
+// off, and the barrier ends the writes before. A driver without the barrier
+// reads a copy.
+static void BindOpaqueDepth(const GlLodState *State) {
+  GLuint DepthRead = State->DepthLodTex;
+  if (GlCapsProcs()->TextureBarrier != NULL) {
+    GlCapsProcs()->TextureBarrier();
+  } else {
+    glCopyImageSubData(State->DepthLodTex, GL_TEXTURE_2D, 0, 0, 0, 0,
+                       State->DepthReadTex, GL_TEXTURE_2D, 0, 0, 0, 0,
+                       State->Width, State->Height, 1);
+    DepthRead = State->DepthReadTex;
+  }
+  glActiveTexture(GL_TEXTURE0 + DEPTH_UNIT);
+  glBindTexture(GL_TEXTURE_2D, DepthRead);
+}
+
 // The blended pass of see-through faces over the opaque LOD: depth tested
 // against it, never written. Colour blends like the 1:1 translucent pass;
-// alpha accumulates coverage, so the composite lays water over an empty pixel
-// exactly as it would over the sky. Blending depends on draw order, so this
+// alpha accumulates coverage, so the composite lays ice or glass over an empty
+// pixel exactly as it would over the sky. Blending depends on draw order, so this
 // pass always draws its fixed list (sections far to near, culled commands
 // zeroed), never a compacted one whose order would vary between frames.
 static void DrawTranslucent(const GlLodState *State, const GlLodFrame *Frame,
                             const LodView *View) {
+  if (State->ListBlendedRuns <= 0) {
+    return;
+  }
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, BINDING_META,
                    State->MetaSsbo[State->ListRing]);
   glBindBuffer(GL_DRAW_INDIRECT_BUFFER, State->CommandBuffer);
@@ -1531,16 +1582,23 @@ static void DrawTranslucent(const GlLodState *State, const GlLodFrame *Frame,
   glDepthMask(GL_FALSE);
   glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE,
                       GL_ONE_MINUS_SRC_ALPHA);
+  if (Frame->WaterLayer >= 0.0F) {
+    BindOpaqueDepth(State);
+  }
   UseLodProgram(&State->Translucent, View->ViewProj, View->CameraBlock,
                 View->CameraFrac);
-  if (State->ListBlendedRuns > 0) {
-    glMultiDrawElementsIndirect(
-        GL_TRIANGLES, GL_UNSIGNED_SHORT,
-        BufferOffset((size_t)PhaseBase(State, PHASE_TRANSLUCENT) * sizeof(LodIndirectCommand)),
-        State->ListBlendedRuns, (GLsizei)sizeof(LodIndirectCommand));
-  }
+  glUniform3fv(State->Water.DepthTerms, 1, State->FrameDepth.DepthTerms);
+  glUniform1f(State->Water.EmptyDepth, State->FrameDepth.EmptyDepth);
+  glUniform1f(State->Water.Layer, Frame->WaterLayer);
+  glMultiDrawElementsIndirect(
+      GL_TRIANGLES, GL_UNSIGNED_SHORT,
+      BufferOffset((size_t)PhaseBase(State, PHASE_TRANSLUCENT) * sizeof(LodIndirectCommand)),
+      State->ListBlendedRuns, (GLsizei)sizeof(LodIndirectCommand));
   glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
   glDepthMask(GL_TRUE);
+  glActiveTexture(GL_TEXTURE0 + DEPTH_UNIT);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  glActiveTexture(GL_TEXTURE0 + COVERAGE_UNIT);
   glBindTexture(GL_TEXTURE_2D, 0);
   glActiveTexture(GL_TEXTURE0 + BLOCK_UNIT);
   glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
@@ -1548,6 +1606,26 @@ static void DrawTranslucent(const GlLodState *State, const GlLodFrame *Frame,
   glBindVertexArray(0);
   glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
   glBindBufferBase(GL_SHADER_STORAGE_BUFFER, BINDING_META, 0);
+}
+
+// The inverse of each projection's depth: distance = z / (x * depth + y). The
+// remap clamps to the ends of the LOD's range (see depth_remap.frag).
+static GlFrameDepth DescribeFrameDepth(const GlLodState *State, const GlLodFrame *Frame,
+                                       float LodM10, float LodM14) {
+  GlFrameDepth Depth = {
+      .OpaqueDepth = State->DepthLodTex,
+      .DepthTerms = {GL_MATH_CLIP_SPAN, LodM10 - 1.0F, LodM14},
+      .EmptyDepth = 1.0F,
+      .NearestDepth = 0.0F,
+      .ChunkDepth = State->DepthCopyTex,
+      .ChunkDepthTerms = {GL_MATH_CLIP_SPAN, Frame->NearM10 - 1.0F, Frame->NearM14}};
+  if (State->ReversedZ) {
+    Depth.DepthTerms[0] = 1.0F;
+    Depth.DepthTerms[1] = 0.0F;
+    Depth.EmptyDepth = 0.0F;
+    Depth.NearestDepth = 1.0F;
+  }
+  return Depth;
 }
 
 void GlLodDraw(const GlLodFrame *Frame, const RenderLodList *List) {
@@ -1618,6 +1696,7 @@ void GlLodDraw(const GlLodFrame *Frame, const RenderLodList *List) {
   if (Frame->Wireframe) {
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
   }
+  State->FrameDepth = DescribeFrameDepth(State, Frame, Projection.m10, Projection.m14);
   RemapDepth(State, Projection.m10, Projection.m14, Frame);
   BeginLodDepth(State);
   State->Stats.CandidateVertices = State->ListVertices;
@@ -1639,6 +1718,7 @@ void GlLodDraw(const GlLodFrame *Frame, const RenderLodList *List) {
     glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
   }
 
+  State->FrameDepthReady = true;
   State->Stats.OpaqueDraws = OpaqueCount;
   State->Stats.BorderDraws = BorderCount;
   if (State->CheckedFrames < ERROR_CHECK_FRAMES) {
@@ -1649,6 +1729,15 @@ void GlLodDraw(const GlLodFrame *Frame, const RenderLodList *List) {
       LogWarn("RENDER: GL error 0x%04X after the LOD pass", (unsigned)Error);
     }
   }
+}
+
+bool GlLodFrameDepth(GlFrameDepth *Out) {
+  const GlLodState *State = GetLodState();
+  if (!State->Active || !State->FrameDepthReady) {
+    return false;
+  }
+  *Out = State->FrameDepth;
+  return true;
 }
 
 void GlLodGetStats(RenderLodStats *Out) {

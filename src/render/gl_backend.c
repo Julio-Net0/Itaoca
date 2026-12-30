@@ -75,6 +75,11 @@ typedef struct {
   GLint FogRangeLoc;
   GLint MediumDistanceLoc;
   GLint MediumColorLoc;
+  GLint DepthTermsLoc;
+  GLint EmptyDepthLoc;
+  GLint NearestDepthLoc;
+  GLint ChunkDepthTermsLoc;
+  GLint WaterLayerLoc;
 } ChunkProgram;
 
 // How recorded chunk draws reach the GPU. Every tier draws the same meshes with
@@ -105,7 +110,9 @@ typedef struct {
 enum {
   PASS_CAPACITY = MAX_ACTIVE_CHUNKS,
   BLOCK_TEXTURE_UNIT = 0,
-  PAGE_ORIGIN_TEXTURE_UNIT = 1
+  PAGE_ORIGIN_TEXTURE_UNIT = 1,
+  OPAQUE_DEPTH_TEXTURE_UNIT = 2,
+  CHUNK_DEPTH_TEXTURE_UNIT = 3
 };
 
 // Immediate-mode debug geometry, batched the way raylib's line batch was: in
@@ -186,6 +193,14 @@ typedef struct {
   bool ChunkFogActive;
   // RenderSetMedium's last description, which every program holds.
   RenderMedium Medium;
+  // Texture layer of water, -1 when its depth cannot be read, and the copy of
+  // the frame's depth its shader reads when no LOD was drawn (the LOD pass
+  // leaves one of its own).
+  float WaterLayer;
+  GLuint DepthCopyTex;
+  GLuint DepthCopyFbo;
+  int DepthCopyWidth;
+  int DepthCopyHeight;
   bool ExactChunkOrder;
   bool PassOrdered;
   PassDraw PassDraws[PASS_CAPACITY];
@@ -382,12 +397,22 @@ static ChunkProgram LoadChunkProgram(const char *FragmentPath) {
   Result.FogRangeLoc = glGetUniformLocation(Result.Program, "uFogRange");
   Result.MediumDistanceLoc = glGetUniformLocation(Result.Program, "uMediumDistance");
   Result.MediumColorLoc = glGetUniformLocation(Result.Program, "uMediumColor");
+  Result.DepthTermsLoc = glGetUniformLocation(Result.Program, "uDepthTerms");
+  Result.EmptyDepthLoc = glGetUniformLocation(Result.Program, "uEmptyDepth");
+  Result.NearestDepthLoc = glGetUniformLocation(Result.Program, "uNearestDepth");
+  Result.ChunkDepthTermsLoc = glGetUniformLocation(Result.Program, "uChunkDepthTerms");
+  Result.WaterLayerLoc = glGetUniformLocation(Result.Program, "uWaterLayer");
 
   glUseProgram(Result.Program);
   glUniform1i(glGetUniformLocation(Result.Program, "uBlockArray"),
               BLOCK_TEXTURE_UNIT);
   glUniform1i(glGetUniformLocation(Result.Program, "uPageOrigin"),
               PAGE_ORIGIN_TEXTURE_UNIT);
+  glUniform1i(glGetUniformLocation(Result.Program, "uOpaqueDepth"),
+              OPAQUE_DEPTH_TEXTURE_UNIT);
+  glUniform1i(glGetUniformLocation(Result.Program, "uChunkDepth"),
+              CHUNK_DEPTH_TEXTURE_UNIT);
+  glUniform1f(Result.WaterLayerLoc, -1.0F);
   glUniform1i(Result.DrawPageBaseLoc, 0);
   glUniform1iv(glGetUniformLocation(Result.Program, "uOverlayLayers"),
                OVERLAY_SLOT_COUNT, GetOverlaySlotLayers());
@@ -1038,6 +1063,8 @@ void RenderBackendInit(void) {
   State->ChunkOpaque = LoadChunkProgram("assets/shaders/chunk_opaque.frag");
   State->ChunkCutout = LoadChunkProgram("assets/shaders/chunk_cutout.frag");
   State->ActiveChunk = NULL;
+  const BlockType *Water = GetBlockDef(GetBlockIdByName("Water"));
+  State->WaterLayer = (Water != NULL) ? (float)Water->TexTop : -1.0F;
   State->FogEnabled = !GetLaunchOptions()->LodNoFog;
   State->FogEnd = (float)LaunchLodFogEnd();
   State->ChunkFogActive = false;
@@ -1164,6 +1191,12 @@ void RenderBackendShutdown(void) {
   DeleteTexture(&State->BlockAtlasTex);
   DeleteTexture(&State->UiAtlasTex);
   DeleteTexture(&State->BlockArrayTex);
+  DeleteTexture(&State->DepthCopyTex);
+  if (State->DepthCopyFbo != 0) {
+    glDeleteFramebuffers(1, &State->DepthCopyFbo);
+    State->DepthCopyFbo = 0;
+    State->DepthCopyWidth = 0;
+  }
   if (State->NearSampler != 0) {
     glDeleteSamplers(1, &State->NearSampler);
     State->NearSampler = 0;
@@ -1571,6 +1604,106 @@ void RenderBeginChunkPass(ChunkPassKind Kind) {
 #endif
 }
 
+// (Re)creates the depth copy at the frame's size. Its format has to be that of
+// the default framebuffer's depth, which a depth blit requires.
+static bool CreateDepthCopy(BackendState *State) {
+  if (State->DepthCopyTex == 0U) {
+    glGenTextures(1, &State->DepthCopyTex);
+    glGenFramebuffers(1, &State->DepthCopyFbo);
+  }
+  glBindTexture(GL_TEXTURE_2D, State->DepthCopyTex);
+  glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, State->FrameWidth,
+               State->FrameHeight, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, NULL);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  glBindFramebuffer(GL_FRAMEBUFFER, State->DepthCopyFbo);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D,
+                         State->DepthCopyTex, 0);
+  // Without colour both have to be off, or GL before 4.1 calls it incomplete.
+  glDrawBuffer(GL_NONE);
+  glReadBuffer(GL_NONE);
+  bool Complete = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  State->DepthCopyWidth = State->FrameWidth;
+  State->DepthCopyHeight = State->FrameHeight;
+  return Complete;
+}
+
+// Copies the default framebuffer's depth into a texture. GL errors are asked
+// for only at a new size, since asking every frame can stall the pipeline.
+static bool CopyFrameDepth(BackendState *State, GlFrameDepth *Out) {
+  bool NewSize = State->DepthCopyWidth != State->FrameWidth ||
+                 State->DepthCopyHeight != State->FrameHeight;
+  if (NewSize) {
+    // An older error is not this copy's.
+    (void)glGetError();
+    if (!CreateDepthCopy(State)) {
+      return false;
+    }
+  }
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, State->DepthCopyFbo);
+  glBlitFramebuffer(0, 0, State->FrameWidth, State->FrameHeight, 0, 0,
+                    State->FrameWidth, State->FrameHeight, GL_DEPTH_BUFFER_BIT,
+                    GL_NEAREST);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  if (NewSize && glGetError() != GL_NO_ERROR) {
+    return false;
+  }
+  double Top = GL_MATH_CULL_NEAR;
+  GlMat4 Near = GlMat4Frustum(-Top, Top, -Top, Top, GL_MATH_CULL_NEAR,
+                              GL_MATH_CULL_FAR);
+  *Out = (GlFrameDepth){.OpaqueDepth = State->DepthCopyTex,
+                        .DepthTerms = {GL_MATH_CLIP_SPAN, Near.m10 - 1.0F, Near.m14},
+                        .EmptyDepth = 1.0F,
+                        .NearestDepth = -1.0F};
+  return true;
+}
+
+// The layer water is told apart by, or -1 to draw it as its texture is: from
+// inside the water, and when the depth cannot be read.
+static float ActiveWaterLayer(const BackendState *State) {
+  return (State->Medium.Distance > 0.0F) ? -1.0F : State->WaterLayer;
+}
+
+// Hands the translucent pass what its water measures itself by. In the
+// wireframe view the chunks' water stays as its texture is.
+static void BeginWaterDepth(BackendState *State) {
+  if (ActiveWaterLayer(State) < 0.0F || State->Wireframe) {
+    return;
+  }
+  GlFrameDepth Depth;
+  if (!GlLodFrameDepth(&Depth) && !CopyFrameDepth(State, &Depth)) {
+    LogWarn("RENDER: could not copy the frame's depth at %dx%d; water does not "
+            "darken with its depth",
+            State->FrameWidth, State->FrameHeight);
+    State->WaterLayer = -1.0F;
+    return;
+  }
+  const ChunkProgram *Program = State->ActiveChunk;
+  glActiveTexture(GL_TEXTURE0 + OPAQUE_DEPTH_TEXTURE_UNIT);
+  glBindTexture(GL_TEXTURE_2D, Depth.OpaqueDepth);
+  glActiveTexture(GL_TEXTURE0 + CHUNK_DEPTH_TEXTURE_UNIT);
+  glBindTexture(GL_TEXTURE_2D, Depth.ChunkDepth);
+  glActiveTexture(GL_TEXTURE0 + BLOCK_TEXTURE_UNIT);
+  glUniform3fv(Program->DepthTermsLoc, 1, Depth.DepthTerms);
+  glUniform1f(Program->EmptyDepthLoc, Depth.EmptyDepth);
+  glUniform1f(Program->NearestDepthLoc, Depth.NearestDepth);
+  glUniform3fv(Program->ChunkDepthTermsLoc, 1, Depth.ChunkDepthTerms);
+  glUniform1f(Program->WaterLayerLoc, State->WaterLayer);
+}
+
+static void EndWaterDepth(const BackendState *State) {
+  glUniform1f(State->ActiveChunk->WaterLayerLoc, -1.0F);
+  glActiveTexture(GL_TEXTURE0 + CHUNK_DEPTH_TEXTURE_UNIT);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  glActiveTexture(GL_TEXTURE0 + OPAQUE_DEPTH_TEXTURE_UNIT);
+  glBindTexture(GL_TEXTURE_2D, 0);
+  glActiveTexture(GL_TEXTURE0 + BLOCK_TEXTURE_UNIT);
+}
+
 void RenderSetExactChunkOrder(bool Exact) {
   GetBackendState()->ExactChunkOrder = Exact;
 }
@@ -1578,10 +1711,16 @@ void RenderSetExactChunkOrder(bool Exact) {
 void RenderEndChunkPass(void) {
   BackendState *State = GetBackendState();
   if (State->ActiveChunk != NULL && State->PassDrawCount > 0) {
+    if (State->InTranslucentPass) {
+      BeginWaterDepth(State);
+    }
     if (State->PassOrdered) {
       SubmitOrderedPass(State);
     } else {
       SubmitGroupedPass(State);
+    }
+    if (State->InTranslucentPass) {
+      EndWaterDepth(State);
     }
   }
   State->PassDrawCount = 0;
@@ -1851,7 +1990,8 @@ void RenderDrawLod(const RenderLodList *List) {
                       .NearM14 = Near.m14,
                       .BlockArrayTex = State->BlockArrayTex,
                       .LodSampler = State->LodSampler,
-                      .Wireframe = State->Wireframe};
+                      .Wireframe = State->Wireframe,
+                      .WaterLayer = ActiveWaterLayer(State)};
   GlLodDraw(&Frame, List);
 }
 

@@ -13,6 +13,7 @@ enum {
   BASE_INSTANCE_CORE_VERSION = 42,
   MULTI_DRAW_INDIRECT_CORE_VERSION = 43,
   CLIP_CONTROL_CORE_VERSION = 45,
+  TEXTURE_BARRIER_CORE_VERSION = 45,
   INDIRECT_COUNT_CORE_VERSION = 46,
   ANISOTROPY_CORE_VERSION = 46,
   DRAW_PARAMETERS_CORE_VERSION = 46,
@@ -197,6 +198,11 @@ static void LoadOptionalProcs(CapsState *State, VersionGate Gate) {
         (GlClipControlProc)PlatformGetProcAddress("glClipControl");
   }
   Caps->ClipControl = Procs->ClipControl != NULL;
+
+  if (FeatureAvailable(Gate, TEXTURE_BARRIER_CORE_VERSION, "GL_ARB_texture_barrier")) {
+    Procs->TextureBarrier =
+        (GlTextureBarrierProc)PlatformGetProcAddress("glTextureBarrier");
+  }
 
   Caps->ShaderDrawParameters = FeatureAvailable(
       Gate, DRAW_PARAMETERS_CORE_VERSION, "GL_ARB_shader_draw_parameters");

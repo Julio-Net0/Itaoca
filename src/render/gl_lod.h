@@ -19,6 +19,8 @@
 //   2. a fullscreen triangle rewrites it into the LOD projection's depth;
 //   3. the LOD is drawn into its own colour target against that depth;
 //   4. a fullscreen triangle copies only the LOD's pixels onto the frame.
+// The depths of steps 1 and 2 stay readable for the 1:1 translucent pass, whose
+// water measures itself by them (GlLodFrameDepth).
 // A frame with no LOD to draw touches nothing, and one with LOD changes only
 // the pixels the LOD covers.
 
@@ -34,7 +36,25 @@ typedef struct {
   GLuint LodSampler;
   // Wireframe debug view: the LOD pass still fills (see GlLodDraw).
   bool Wireframe;
+  // Texture layer of water, below 0 to draw it as its texture is.
+  float WaterLayer;
 } GlLodFrame;
+
+enum {
+  GL_DEPTH_TERMS = 3
+};
+
+// Depth of everything opaque in the frame, for water to measure itself by.
+// Each field is the uniform of the same name in chunk_cutout.frag.
+typedef struct {
+  GLuint OpaqueDepth;
+  float DepthTerms[GL_DEPTH_TERMS];
+  float EmptyDepth;
+  // Below 0 when OpaqueDepth holds every distance; ChunkDepth is unused then.
+  float NearestDepth;
+  GLuint ChunkDepth;
+  float ChunkDepthTerms[GL_DEPTH_TERMS];
+} GlFrameDepth;
 
 typedef struct {
   // The compacted command list drawn through ARB_indirect_parameters; without
@@ -95,5 +115,7 @@ void GlLodSetFog(bool Enabled, float End);
 // The medium of every LOD program (see RenderSetMedium).
 void GlLodSetMedium(const RenderMedium *Medium);
 void GlLodGetStats(RenderLodStats *Out);
+// The depth of the frame being drawn, 1:1 and LOD; false when no LOD was drawn.
+bool GlLodFrameDepth(GlFrameDepth *Out);
 
 #endif

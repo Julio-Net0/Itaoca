@@ -2,7 +2,7 @@
 
 // See-through LOD faces (water, ice, glass), drawn after every opaque LOD face
 // with depth testing but no depth writes, blended like the 1:1 translucent
-// pass: chunk_cutout.frag's shading and alpha test, the sky fog of
+// pass: chunk_cutout.frag's shading, water and alpha test, the sky fog of
 // lod_opaque.frag, and lod_border.frag's coverage test, since the same pass
 // draws sections inside and beside the 1:1 area (a face in a 1:1 column is
 // left to the chunks). Must change with those three.
@@ -51,6 +51,58 @@ vec3 ApplyFog(vec3 rgb) {
     return mix(rgb, hazeColor, fog);
 }
 
+// Water hides what lies behind it the more of it there is, down to a dark tone
+// of its own tint. uOpaqueDepth is the depth of what is already drawn, equal to
+// uEmptyDepth where nothing is, and uDepthTerms turns it into a distance along
+// the view axis. A uWaterLayer below 0 switches it off. Verbatim in
+// chunk_cutout.frag and lod_translucent.frag, up to BehindWater.
+uniform sampler2D uOpaqueDepth;
+uniform vec3 uDepthTerms;
+uniform float uEmptyDepth;
+uniform float uWaterLayer;
+
+// Light lost per block of water, before the tint's share.
+const float WATER_ABSORPTION = 0.28;
+// How much the way through the water counts next to its depth.
+const float WATER_SLANT = 0.05;
+// Brightness of the deep, and of the surface over it, times the tint.
+const float WATER_DEEP = 0.32;
+const float WATER_SURFACE = 0.80;
+// BehindWater's answer where nothing is.
+const float NOTHING_BEHIND = -1.0;
+
+float ViewDistance(float depth, vec3 terms) {
+    return terms.z / ((terms.x * depth) + terms.y);
+}
+
+// Part of what is behind the water that still shows. Greener water, which is
+// that of warm seas, is the clearer one. All of the way to what is behind
+// counts as water, and with nothing there it has no end: right for a sea or a
+// lake, too dark where the view leaves the water again, as through a thin
+// sheet of it or from below against the sky.
+float WaterClearness(float behind) {
+    if (behind == NOTHING_BEHIND) {
+        return 0.0;
+    }
+    float along = max((behind * gl_FragCoord.w) - 1.0, 0.0);
+    float blocks = along * (abs(fragRelative.y) + (WATER_SLANT * length(fragRelative)));
+    float murk = 1.0 - fragTint.g;
+    return exp(-blocks * WATER_ABSORPTION * murk * sqrt(murk));
+}
+
+vec3 ShadeWater(vec3 rgb, float baseAlpha, float clear, out float alpha) {
+    vec3 surface = rgb * mix(WATER_SURFACE, 1.0, clear) * baseAlpha;
+    vec3 deep = fragTint * (WATER_DEEP * (1.0 - clear) * (1.0 - baseAlpha));
+    alpha = 1.0 - ((1.0 - baseAlpha) * clear);
+    return (surface + deep) / alpha;
+}
+
+// Distance along the view axis of what is behind the water.
+float BehindWater() {
+    float depth = texelFetch(uOpaqueDepth, ivec2(gl_FragCoord.xy), 0).r;
+    return (depth == uEmptyDepth) ? NOTHING_BEHIND : ViewDistance(depth, uDepthTerms);
+}
+
 bool CoveredByChunks() {
     if (length(fragRelative) > uHandOffRadius) {
         return false;
@@ -82,5 +134,10 @@ void main() {
     if (base.a < 0.1) {
         discard;
     }
-    finalColor = vec4(ApplyFog(rgb * fragLight), base.a);
+    rgb *= fragLight;
+    float alpha = base.a;
+    if (uMediumDistance <= 0.0 && abs(fragLayer - uWaterLayer) < 0.5) {
+        rgb = ShadeWater(rgb, base.a, WaterClearness(BehindWater()), alpha);
+    }
+    finalColor = vec4(ApplyFog(rgb), alpha);
 }

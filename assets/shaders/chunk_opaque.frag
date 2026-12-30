@@ -1,9 +1,10 @@
 #version 330
 
-// Shared with the cutout variant: only the alpha test differs. Any change to the
-// sampling, tint, overlay composite, lighting or fog has to be made in both, or
-// opaque and cutout geometry will stop matching. ApplyFog is also shared,
-// verbatim, with the three LOD fragment shaders.
+// Shared with the cutout variant: only the alpha test and the water, which is
+// never opaque, differ. Any change to the sampling, tint, overlay composite,
+// lighting or fog has to be made in both, or opaque and cutout geometry will
+// stop matching. ApplyFog is also shared, verbatim, with the three LOD fragment
+// shaders.
 
 // OPAQUE variant: no `discard`.
 //

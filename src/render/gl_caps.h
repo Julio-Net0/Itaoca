@@ -16,9 +16,12 @@ typedef void(GLAD_API_PTR *GlMultiDrawElementsIndirectCountProc)(
     GLsizei MaxDrawCount, GLsizei Stride);
 typedef void(GLAD_API_PTR *GlClipControlProc)(GLenum Origin, GLenum Depth);
 
+typedef void(GLAD_API_PTR *GlTextureBarrierProc)(void);
+
 typedef struct {
   GlMultiDrawElementsIndirectCountProc MultiDrawElementsIndirectCount;
   GlClipControlProc ClipControl;
+  GlTextureBarrierProc TextureBarrier;
 } GlOptionalProcs;
 
 // Detects everything once, with the context current. VersionCap is
