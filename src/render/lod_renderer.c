@@ -1994,15 +1994,14 @@ static int ComparePending(const void *Left, const void *Right) {
 }
 
 // Queues mesh jobs for the waiting sections, nearest first, within what the
-// pass's meshing time has left after taking finished jobs in (the time not
-// counting the walk, which can be long) and always allowing one, so every pass
-// makes progress. A section waiting for a job, queued or not, draws whatever
-// older mesh it has meanwhile.
-static void SubmitQueued(LodRendererState *State, SelectContext *Ctx, double CollectSeconds) {
+// pass's meshing time has left after SpentSeconds and always allowing one, so
+// every pass makes progress. A section waiting for a job, queued or not, draws
+// whatever older mesh it has meanwhile.
+static void SubmitQueued(LodRendererState *State, SelectContext *Ctx, double SpentSeconds) {
   qsort(State->PendingMeshes, (size_t)Ctx->PendingCount, sizeof(PendingMesh),
         ComparePending);
   PROFILE_BEGIN(PrepareStart);
-  double Deadline = OsGetTimeSeconds() + MESH_BUDGET_SECONDS - CollectSeconds;
+  double Deadline = OsGetTimeSeconds() + MESH_BUDGET_SECONDS - SpentSeconds;
   bool SlotsLeft = true;
   int NextPending = Ctx->PendingCount;
   for (int Idx = 0; Idx < Ctx->PendingCount; Idx++) {
@@ -2263,7 +2262,14 @@ void LodRendererDraw(RenderCamera Camera) {
         }
       }
       ResolveWalk(State, &Ctx);
-      SubmitQueued(State, &Ctx, CollectSeconds);
+      // Taking finished jobs in counts as meshing time. The walk, which can be
+      // long, does too once walks are paced: the frames between two of them
+      // queue the rest. Before that every pass walks, and only one job per
+      // frame would be left.
+      double SpentSeconds = (State->WalkCount >= WALK_PACE_THRESHOLD)
+                                ? OsGetTimeSeconds() - CollectStart
+                                : CollectSeconds;
+      SubmitQueued(State, &Ctx, SpentSeconds);
       AssembleDraws(State, &Ctx);
       State->HasSelection = true;
       State->LastWalkCount = State->WalkCount;
