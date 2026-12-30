@@ -113,7 +113,8 @@ enum {
 typedef struct VoxelLodBiomes {
   // [X + MARGIN][Y][Z + MARGIN]: the section's voxel biomes and, around them,
   // the nearest layers of its four side neighbours (its own edge repeated
-  // where a neighbour is absent, and at the corners).
+  // where a neighbour is absent, and at the corners). Only Blend reads the
+  // margin, so without it the margin holds nothing valid.
   unsigned char Cells[VOXEL_LOD_BIOME_SPAN][CHUNK_SIZE][VOXEL_LOD_BIOME_SPAN];
   // The section's own voxels' water surface drop (LodVoxelWaterDrop), in
   // sixteenths of a voxel; 0 everywhere but river and lake surfaces.

@@ -1451,18 +1451,22 @@ void VoxelPrepareLodSection(VoxelLodInput *Input, LodVoxel Decoded[LOD_SECTION_V
             }
         }
     }
-    // Margin faces in ChunkFace order: -X, +X, then (skipping Y) -Z, +Z.
-    static const int SIDE_FACES[4] = {0, 1, 4, 5};
-    for (int Side = 0; Side < 4; Side++) {
-        const int *Offset = FACE_OFFSETS[SIDE_FACES[Side]];
-        const LodSection *Neighbour =
-            (Around != NULL) ? Around[VoxelLodAround(Offset[0], Offset[1], Offset[2])]
-                             : NULL;
-        FillBiomeMargin(&Input->Biomes, Neighbour, Side);
-    }
-    FillBiomeCorners(&Input->Biomes);
-    int SectionBlocks = LOD_SECTION_SIZE << Place->Level;
     Input->Biomes.Blend = Place->Level == 1;
+    // Only the tint blend reads the biome margin; without it the margin keeps
+    // whatever the reused input last held.
+    if (Input->Biomes.Blend) {
+        // Margin faces in ChunkFace order: -X, +X, then (skipping Y) -Z, +Z.
+        static const int SIDE_FACES[4] = {0, 1, 4, 5};
+        for (int Side = 0; Side < 4; Side++) {
+            const int *Offset = FACE_OFFSETS[SIDE_FACES[Side]];
+            const LodSection *Neighbour =
+                (Around != NULL) ? Around[VoxelLodAround(Offset[0], Offset[1], Offset[2])]
+                                 : NULL;
+            FillBiomeMargin(&Input->Biomes, Neighbour, Side);
+        }
+        FillBiomeCorners(&Input->Biomes);
+    }
+    int SectionBlocks = LOD_SECTION_SIZE << Place->Level;
     Input->Biomes.OriginX = Place->X * SectionBlocks;
     Input->Biomes.OriginZ = Place->Z * SectionBlocks;
     // New cells: no blended tint layer holds them yet. The meshing fills the
