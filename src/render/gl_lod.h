@@ -112,6 +112,7 @@ void GlLodDraw(const GlLodFrame *Frame, const RenderLodList *List);
 void GlLodReadCullStats(void);
 // The fog of every LOD program at runtime (see GlLodOptions.Fog / FogEnd).
 void GlLodSetFog(bool Enabled, float End);
+void GlLodSetPlants(const RenderLodPlants *Plants);
 // The medium of every LOD program (see RenderSetMedium).
 void GlLodSetMedium(const RenderMedium *Medium);
 void GlLodGetStats(RenderLodStats *Out);

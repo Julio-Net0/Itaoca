@@ -3,6 +3,7 @@
 #include "core/log.h"
 #include "core/profiler.h"
 #include "platform/os_time.h"
+#include "render/lod_plants.h"
 #include "render/renderer.h"
 #include "render/voxel_mesher.h"
 #include "world/chunk_worker.h"
@@ -432,6 +433,7 @@ void LodRendererInit(void) {
   if (!RenderLodActive() || !LodIngestEnabled()) {
     return;
   }
+  LodPlantsInit();
   size_t Columns = (size_t)COVERAGE_SPAN * COVERAGE_SPAN;
   State->Coverage = (uint32_t *)calloc(Columns * COVERAGE_WORDS, sizeof(uint32_t));
   State->Pending = (uint32_t *)calloc(Columns * COVERAGE_WORDS, sizeof(uint32_t));

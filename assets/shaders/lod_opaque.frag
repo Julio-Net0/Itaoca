@@ -16,7 +16,7 @@ in float fragOverlayLayer;
 flat in vec3 fragCap;
 in vec3 fragRelative;
 in vec3 fragCutProbe;
-flat in uint fragLeaf;
+flat in uint fragCover;
 
 uniform sampler2DArray uBlockArray;
 uniform ivec3 uCameraBlock;
@@ -112,27 +112,87 @@ float GrainHash(ivec3 cell) {
     return float(((q.x ^ q.y ^ q.z) * 1597334673u) >> 8) * (1.0 / 16777215.0);
 }
 
-float Grain() {
-    vec3 dx = dFdx(fragRelative);
-    vec3 dy = dFdy(fragRelative);
-    if (fragLeaf == 0u) {
-        return 1.0;
-    }
-    float level = max((0.5 * log2(max(dot(dx, dx), dot(dy, dy)))) + GRAIN_PIXELS, 0.0);
+// The grain's two noises at this fragment, the finer first, how far it lies
+// between them and its octave. footprint is the pixel's size in blocks, squared.
+vec4 GrainNoise(float footprint) {
+    float level = max((0.5 * log2(footprint)) + GRAIN_PIXELS, 0.0);
     int finer = int(level);
-    float blend = level - float(finer);
     // Integers for the camera's block: exact at any distance from the origin.
     // The probe lies inside the face's voxel, off the cell boundaries.
     ivec3 cell = ivec3(floor((fragCutProbe + uCameraFrac + vec3(0.5)) * 4.0)) +
                  (uCameraBlock * 4);
     cell >>= finer;
-    float noise = mix(GrainHash(cell), GrainHash(cell >> 1), blend) - 0.5;
+    return vec4(GrainHash(cell), GrainHash(cell >> 1), level - float(finer), level);
+}
+
+vec3 GrainLeaves(vec3 rgb, vec4 grain) {
+    float noise = mix(grain.x, grain.y, grain.z) - 0.5;
     // Blending two hashes loses contrast halfway: the last factor gives it back.
-    float gain = clamp((GRAIN_END - level) * (1.0 / GRAIN_FADE), 0.0, 1.0) *
-                 (1.0 + (1.6 * blend * (1.0 - blend)));
-    return 1.0 + (noise * gain * GRAIN_STRENGTH);
+    float gain = clamp((GRAIN_END - grain.w) * (1.0 / GRAIN_FADE), 0.0, 1.0) *
+                 (1.0 + (1.6 * grain.z * (1.0 - grain.z)));
+    return rgb * (1.0 + (noise * gain * GRAIN_STRENGTH));
+}
+
+// The plants the LOD has no geometry for, by slot (RenderLodPlants in
+// backend.h). They are crossed quads, so the ground they hide grows with the
+// slant of the view: none from straight above, nearly all of it far across a
+// plain. A side face stands for steps, each behind the plants of the step
+// below it, which reach half its height on average and end with that step.
+uniform vec4 uPlantTinted[16];
+uniform vec4 uPlantOwn[16];
+uniform vec4 uPlantSpread[16];
+// The light of cross billboards in chunk.vert.
+const float PLANT_LIGHT = 0.94;
+const float PLANT_STEP = 3.0;
+// How much of the plants' mean gives way to single specks of them, and over
+// how many octaves the specks fade.
+const float PLANT_SPECKS = 0.8;
+const float PLANT_FADE = 2.0;
+
+// One speck of the ground: a flower, a tinted plant or bare ground, each as
+// likely as the share it stands for, which keeps the mean.
+vec3 PlantSpeck(float hash, float cover, uint kind, vec3 ground, vec3 tinted) {
+    vec4 own = uPlantOwn[kind];
+    float chance = cover * own.w;
+    if (hash < chance) {
+        // Colours spread like the flowers' own: a part all channels share,
+        // which is brightness, and one of each channel, which is hue.
+        vec4 spread = uPlantSpread[kind];
+        vec4 parts = fract((hash / chance) * vec4(7.0, 13.0, 29.0, 53.0)) - 0.5;
+        parts *= sqrt(12.0 * vec4(vec3(1.0 - spread.w), spread.w));
+        return own.rgb + (spread.rgb * (parts.rgb + parts.a));
+    }
+    return (hash < cover) ? tinted : ground;
+}
+
+vec3 GrowPlants(vec3 ground, vec4 grain) {
+    uint kind = fragCover & 15u;
+    float slant = length(fragRelative.xz) / max(abs(fragRelative.y), 0.01);
+    if (fragCover >= 48u) {
+        slant = min(slant * 0.5, PLANT_STEP);
+    }
+    float cover = 1.0 - exp(-uPlantTinted[kind].w * slant);
+    ground *= 1.0 / PLANT_LIGHT;
+    vec3 tinted = uPlantTinted[kind].rgb * fragTint;
+    vec3 mean = mix(ground, mix(tinted, uPlantOwn[kind].rgb, uPlantOwn[kind].w), cover);
+    vec3 finer = PlantSpeck(grain.x, cover, kind, ground, tinted);
+    vec3 coarser = PlantSpeck(grain.y, cover, kind, ground, tinted);
+    float gain = clamp((GRAIN_END - grain.w) * (1.0 / PLANT_FADE), 0.0, 1.0);
+    return mix(mean, mix(finer, coarser, grain.z), gain * PLANT_SPECKS) * PLANT_LIGHT;
 }
 
 void main() {
-    finalColor = vec4(ApplyFog(Shade() * fragLight * Grain()), 1.0);
+    vec3 dx = dFdx(fragRelative);
+    vec3 dy = dFdy(fragRelative);
+    float wide = dot(dx, dx);
+    float tall = dot(dy, dy);
+    vec3 rgb = Shade() * fragLight;
+    if (fragCover == 1u) {
+        rgb = GrainLeaves(rgb, GrainNoise(max(wide, tall)));
+    } else if (fragCover != 0u) {
+        // The mean of both sides: flat ground is seen at a slant, and cells
+        // as large as the pixel is long there would be wide stripes.
+        rgb = GrowPlants(rgb, GrainNoise(sqrt(wide * tall)));
+    }
+    finalColor = vec4(ApplyFog(rgb), 1.0);
 }

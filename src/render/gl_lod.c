@@ -365,6 +365,8 @@ static LodProgram LoadLodProgram(const char *FragmentPath, const LodFog *Fog,
   glUniform1i(glGetUniformLocation(Result.Program, "uCoverage"), COVERAGE_UNIT);
   glUniform1iv(glGetUniformLocation(Result.Program, "uOverlayLayers"),
                OVERLAY_SLOT_COUNT, GetOverlaySlotLayers());
+  // No slot holds plants until GlLodSetPlants.
+  glUniform1i(glGetUniformLocation(Result.Program, "uPlantFirst"), RENDER_LOD_SLOTS);
   glUniform3iv(glGetUniformLocation(Result.Program, "uSideCapTriples"),
                SIDE_CAP_MAX, GetSideCapTriples());
   glUniform1i(glGetUniformLocation(Result.Program, "uSideCapCount"),
@@ -1357,6 +1359,29 @@ void GlLodSetFog(bool Enabled, float End) {
   SetProgramFog(State->Opaque.Program, Enabled, End);
   SetProgramFog(State->Border.Program, Enabled, End);
   SetProgramFog(State->Translucent.Program, Enabled, End);
+  glUseProgram(0);
+}
+
+static void SetProgramPlants(GLuint Program, const RenderLodPlants *Plants) {
+  glUseProgram(Program);
+  glUniform4fv(glGetUniformLocation(Program, "uPlantTinted"), RENDER_LOD_SLOTS,
+               &Plants->Tinted[0][0]);
+  glUniform4fv(glGetUniformLocation(Program, "uPlantOwn"), RENDER_LOD_SLOTS,
+               &Plants->Own[0][0]);
+  glUniform4fv(glGetUniformLocation(Program, "uPlantSpread"), RENDER_LOD_SLOTS,
+               &Plants->Spread[0][0]);
+  glUniform1iv(glGetUniformLocation(Program, "uOverlayLayers"), RENDER_LOD_SLOTS,
+               Plants->OverlayLayers);
+  glUniform1i(glGetUniformLocation(Program, "uPlantFirst"), Plants->First);
+}
+
+void GlLodSetPlants(const RenderLodPlants *Plants) {
+  const GlLodState *State = GetLodState();
+  if (!State->Active) {
+    return;
+  }
+  SetProgramPlants(State->Opaque.Program, Plants);
+  SetProgramPlants(State->Border.Program, Plants);
   glUseProgram(0);
 }
 

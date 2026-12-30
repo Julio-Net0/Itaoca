@@ -65,8 +65,11 @@ out vec3 fragSkirtProbe;
 flat out uint fragSkirt;
 // Camera-relative position of the fragment itself, for the hand-off sphere.
 out vec3 fragRelative;
-// 1 on leaves, which the fragment shader gives a grain.
-flat out uint fragLeaf;
+// Slots from here on are ground with plants (RenderLodPlants in backend.h).
+uniform int uPlantFirst;
+// What the fragment shader adds to the texture: 0 nothing, 1 the grain of
+// leaves, else plants: their slot plus 16, and 32 more on a side face.
+flat out uint fragCover;
 
 const float PROBE_INSET = 1.0 / 64.0;
 
@@ -132,15 +135,18 @@ void main() {
     fragLayer = float(w1 & 4095u);
     uint layerIndex = w1 & 4095u;
     uint leafWord = uLeafLayers[layerIndex >> 7u][(layerIndex >> 5u) & 3u];
-    fragLeaf = (leafWord >> (layerIndex & 31u)) & 1u;
+    fragCover = (leafWord >> (layerIndex & 31u)) & 1u;
     uint overlaySlot = (w1 >> 12u) & 15u;
     bool waterFace = ((w0 >> 31u) & 1u) != 0u;
+    uint normal = min((w0 >> 27u) & 7u, 5u);
     // Water faces carry their surface drop in the overlay slot instead.
-    fragOverlayLayer = (overlaySlot == 0u || waterFace)
+    if (!waterFace && int(overlaySlot) >= uPlantFirst) {
+        fragCover = overlaySlot + (normal == 0u ? 16u : 48u);
+    }
+    fragOverlayLayer = (overlaySlot == 0u || waterFace || normal == 0u)
                            ? -1.0
                            : float(uOverlayLayers[overlaySlot]);
 
-    uint normal = min((w0 >> 27u) & 7u, 5u);
     fragLight = FaceLight(normal) * ao;
     fragCap = vec3(-1.0);
     if (normal >= 2u) {

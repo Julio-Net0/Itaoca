@@ -213,6 +213,8 @@ typedef struct {
   // Per block texture layer: see-through (RenderBlockLayerSeeThrough).
   bool SeeThrough[MAX_BLOCK_TEXTURES];
   int SeeThroughLayers;
+  // Per block texture layer: RenderBlockLayerLook.
+  RenderLayerLook Looks[MAX_BLOCK_TEXTURES];
   int MipCheckFailures;
   int MipNaiveDrifts;
   float LodAnisotropy;
@@ -822,6 +824,50 @@ static bool TileIsSeeThrough(const CoreImage *Tile) {
   return Transparent * 2 > Pixels;
 }
 
+// Averages the texels the 1:1 cutout pass keeps (alpha 0.1, chunk_cutout.frag).
+static RenderLayerLook TileLook(const CoreImage *Tile) {
+  enum { ALPHA_CUT = 26, CHANNEL_MAX = 255 };
+  int Pixels = Tile->Width * Tile->Height;
+  int64_t Sum[CHANNEL_ALPHA] = {0};
+  int64_t Squares[CHANNEL_ALPHA] = {0};
+  int64_t Products[CHANNEL_ALPHA] = {0};
+  int Kept = 0;
+  for (int Idx = 0; Idx < Pixels; Idx++) {
+    const unsigned char *Texel = &Tile->Pixels[(size_t)Idx * RGBA_CHANNELS];
+    if (Texel[CHANNEL_ALPHA] < ALPHA_CUT) {
+      continue;
+    }
+    Kept++;
+    for (int Channel = 0; Channel < CHANNEL_ALPHA; Channel++) {
+      Sum[Channel] += Texel[Channel];
+      Squares[Channel] += (int64_t)Texel[Channel] * Texel[Channel];
+      Products[Channel] +=
+          (int64_t)Texel[Channel] * Texel[(Channel + 1) % CHANNEL_ALPHA];
+    }
+  }
+  RenderLayerLook Look = {0};
+  if (Kept > 0) {
+    for (int Channel = 0; Channel < CHANNEL_ALPHA; Channel++) {
+      Look.Color[Channel] = (float)Sum[Channel] / (float)(Kept * CHANNEL_MAX);
+      Look.ColorSquares[Channel] =
+          (float)Squares[Channel] / ((float)Kept * CHANNEL_MAX * CHANNEL_MAX);
+      Look.ColorProducts[Channel] =
+          (float)Products[Channel] / ((float)Kept * CHANNEL_MAX * CHANNEL_MAX);
+    }
+    Look.Share = (float)Kept / (float)Pixels;
+  }
+  return Look;
+}
+
+bool RenderBlockLayerLook(int Layer, RenderLayerLook *Out) {
+  const BackendState *State = GetBackendState();
+  if (Layer < 0 || Layer >= MAX_BLOCK_TEXTURES || State->Looks[Layer].Share <= 0.0F) {
+    return false;
+  }
+  *Out = State->Looks[Layer];
+  return true;
+}
+
 bool RenderBlockLayerSeeThrough(int Layer) {
   const BackendState *State = GetBackendState();
   return Layer >= 0 && Layer < MAX_BLOCK_TEXTURES && State->SeeThrough[Layer];
@@ -869,6 +915,7 @@ static void LoadBlockTextureArray(void) {
   State->MipAlphaLayers = 0;
   memset(State->SeeThrough, 0, sizeof(State->SeeThrough));
   State->SeeThroughLayers = 0;
+  memset(State->Looks, 0, sizeof(State->Looks));
   State->MipCheckFailures = 0;
   State->MipNaiveDrifts = 0;
   unsigned char *MipScratch = NULL;
@@ -895,6 +942,7 @@ static void LoadBlockTextureArray(void) {
       (void)CoreImageResizeNearest(Tile, TileSize, TileSize);
     }
     if (Tile->Pixels != NULL) {
+      State->Looks[Idx] = TileLook(Tile);
       if (TileIsSeeThrough(Tile)) {
         State->SeeThrough[Idx] = true;
         State->SeeThroughLayers++;
@@ -2210,6 +2258,8 @@ void RenderLodSetFog(bool Enabled, float End) {
   GlLodSetFog(Enabled, End);
   SyncChunkFog(State);
 }
+
+void RenderLodSetPlants(const RenderLodPlants *Plants) { GlLodSetPlants(Plants); }
 
 static void SetChunkProgramMedium(const ChunkProgram *Program, const RenderMedium *Medium) {
   glUseProgram(Program->Program);

@@ -3,6 +3,7 @@
 #include "core/color.h"
 #include "core/tint.h"
 #include "render/chunk_visibility.h"
+#include "render/lod_plants.h"
 #include "render/renderer.h"
 #include "world/biome.h"
 #include "world/block_system.h"
@@ -858,10 +859,27 @@ static int PlaneMask(const VoxelMesher *State, int Axis) {
                                                     : CHUNK_SIZE - 1;
 }
 
+// The plant slot (LodPlantSlot) of a LOD face at a grid position, 0 unless air
+// lies in front of it. Read once per rectangle: equal block and tint nearly
+// always mean one biome, so asking every face would cost time for nothing.
+static int LodFacePlants(const ChunkSnapshot *Snap, const VoxelLodBiomes *Biomes,
+                         const FaceDir *Fd, const int Lpos[3], BlockID Id) {
+    if (Fd->Face == FACE_BOTTOM) {
+        return NO_OVERLAY_SLOT;
+    }
+    int Front[3] = {Lpos[0] + 1, Lpos[1] + 1, Lpos[2] + 1};
+    Front[Fd->NormalAxis] += Fd->NormalDir;
+    if (Snap->Blocks[Front[0]][Front[1]][Front[2]] != BLOCK_ID_AIR) {
+        return NO_OVERLAY_SLOT;
+    }
+    return LodPlantSlot(Id, LodBiomeAt(Biomes, Lpos[0], Lpos[1], Lpos[2]));
+}
+
 // Origins are taken in the order a full U-then-V walk would visit them: the
 // lowest unmerged bit of a row is the next cell that walk would reach, since a
 // rectangle only ever consumes cells at or past its own origin's V.
-static void ScanGreedyMask(FaceMaskData Mask[CHUNK_SIZE][CHUNK_SIZE],
+static void ScanGreedyMask(const ChunkSnapshot *Snap,
+                           FaceMaskData Mask[CHUNK_SIZE][CHUNK_SIZE],
                            uint16_t Avail[CHUNK_SIZE],
                            const FaceDir *Fd, int Slice, VoxelMesher *State,
                            uint32_t Flags) {
@@ -918,6 +936,11 @@ static void ScanGreedyMask(FaceMaskData Mask[CHUNK_SIZE][CHUNK_SIZE],
                 Target = MESH_TARGET_CUTOUT;
             }
             if (State->LodBiomes != NULL) {
+                int Plants = LodFacePlants(Snap, State->LodBiomes, Fd, FirstLpos,
+                                           Origin->BlockId);
+                if (Plants != NO_OVERLAY_SLOT) {
+                    OverlaySlot = Plants;
+                }
                 if (Target == MESH_TARGET_TRANSLUCENT &&
                     !RenderBlockLayerSeeThrough(Origin->TexIndex)) {
                     Target = MESH_TARGET_OPAQUE;
@@ -1009,7 +1032,7 @@ static void BuildLodSkirtPass(const ChunkSnapshot *Snap, const CullColumns *Cols
             Rows[U] = (uint16_t)Kept;
         }
         if (FaceCount > 0) {
-            ScanGreedyMask(Mask, Rows, Fd, Slice, State, VOXEL_LOD_FLAG_SKIRT);
+            ScanGreedyMask(Snap, Mask, Rows, Fd, Slice, State, VOXEL_LOD_FLAG_SKIRT);
         }
     }
 }
@@ -1025,7 +1048,7 @@ static void BuildGreedyFacePass(const ChunkSnapshot *Snap, const CullColumns *Co
     for (int Slice = 0; Slice < CHUNK_SIZE; Slice++) {
         if (BuildSliceMask(Snap, Cols, State->LodBiomes, Fd, Slice, Mask,
                            Rows) > 0) {
-            ScanGreedyMask(Mask, Rows, Fd, Slice, State, 0U);
+            ScanGreedyMask(Snap, Mask, Rows, Fd, Slice, State, 0U);
         }
     }
     if (State->LodSkirtPeriod > 0 && Fd->NormalAxis != 1) {
@@ -1092,7 +1115,7 @@ static void BuildRockCapPass(const ChunkSnapshot *Snap, const CullColumns *Cols,
                 Cell->Tint565 = ColorToRgb565(Tint);
             }
         }
-        ScanGreedyMask(Mask, Rows, Fd, RockSlice, State, 0U);
+        ScanGreedyMask(Snap, Mask, Rows, Fd, RockSlice, State, 0U);
     }
 }
 
@@ -1477,7 +1500,7 @@ static void BuildLodWallPasses(VoxelMesher *State, ChunkSnapshot *Grid) {
                 FillFaceCell(Grid, State->LodBiomes, Fd, Slice, U, V, false, &Mask[U][V]);
             }
         }
-        ScanGreedyMask(Mask, Rows, Fd, Slice, State, 0U);
+        ScanGreedyMask(Grid, Mask, Rows, Fd, Slice, State, 0U);
         for (int A = 0; A < LOD_SECTION_SIZE; A++) {
             for (int B = 0; B < LOD_SECTION_SIZE; B++) {
                 *MarginLayerCell(Grid, Fd->NormalAxis, Positive, A + 1, B + 1) = Saved[A][B];

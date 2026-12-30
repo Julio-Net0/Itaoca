@@ -147,6 +147,7 @@ add_executable(${PROJECT_NAME}
   src/render/gl_backend.c
   src/render/gl_caps.c
   src/render/gl_lod.c
+  src/render/lod_plants.c
   src/render/lod_renderer.c
   src/render/lod_settings.c
   src/render/gl_mesh_arena.c

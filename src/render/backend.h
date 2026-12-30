@@ -263,6 +263,35 @@ RenderLodMesh RenderLodUploadMesh(const ChunkVertex *Vertices,
 // opaque, or most texels fully transparent (water, ice, glass, but not
 // leaves).
 bool RenderBlockLayerSeeThrough(int Layer);
+
+// The mean colour (0..1) of a block texture layer's visible texels, the mean
+// of its channels' squares and of their products (RG, GB, BR), and the texels'
+// share of the tile. False for a layer that does not exist or shows nothing.
+typedef struct {
+  float Color[3];
+  float ColorSquares[3];
+  float ColorProducts[3];
+  float Share;
+} RenderLayerLook;
+bool RenderBlockLayerLook(int Layer, RenderLayerLook *Out);
+
+// What a LOD vertex's overlay slot stands for. Below First it is a block's
+// overlay slot, as in a chunk; from there on, ground with plants of one class
+// on it (see render/lod_plants.h). Tinted: the colour of the plants that take
+// the ground's tint, before it, then how fast the plants hide the ground as
+// the view flattens. Own: the colour of the others, then their share of all
+// the plants; Spread: the standard deviation of their single colours, then the
+// correlation of its channels (1: they differ in brightness alone).
+// OverlayLayers: the side overlay of every slot, -1 for none.
+enum { RENDER_LOD_SLOTS = 16 };
+typedef struct {
+  float Tinted[RENDER_LOD_SLOTS][4];
+  float Own[RENDER_LOD_SLOTS][4];
+  float Spread[RENDER_LOD_SLOTS][4];
+  int OverlayLayers[RENDER_LOD_SLOTS];
+  int First;
+} RenderLodPlants;
+void RenderLodSetPlants(const RenderLodPlants *Plants);
 void RenderLodFreeMesh(RenderLodMesh Mesh);
 
 // Bumped whenever the LOD arena gains free space (pages released after their
