@@ -215,6 +215,8 @@ bool RenderLodActive(void);
 // The medium of the frames from the next RenderBeginFrame on. Independent of the
 // LOD and of its fog setting, which show again as they were once it is air.
 void RenderSetMedium(const RenderMedium *Medium);
+// How far, in blocks, the 1:1 chunks reach from the camera.
+void RenderSetViewDistance(float Blocks);
 const RenderMedium *RenderGetMedium(void);
 
 // The LOD's edge fog at runtime: on or off, and the distance in blocks where

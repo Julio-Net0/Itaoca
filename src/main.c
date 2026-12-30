@@ -536,6 +536,7 @@ static void RenderGame(World *WorldVal, Player *PlayerVal, GameCamera *ActiveCam
 
   RenderMedium Medium = GetEyeMedium(WorldVal, Cam.Position);
   RenderSetMedium(&Medium);
+  RenderSetViewDistance((float)(*RenderDistance * CHUNK_SIZE));
 
   RenderBeginFrame(Cam);
   {

@@ -372,6 +372,7 @@ static LodProgram LoadLodProgram(const char *FragmentPath, const LodFog *Fog,
   UploadLeafLayers(Result.Program);
   glUniform1i(glGetUniformLocation(Result.Program, "uFogEnabled"), Fog->Enabled ? 1 : 0);
   glUniform2f(glGetUniformLocation(Result.Program, "uFogRange"), Fog->Start, Fog->End);
+  glUniform1f(glGetUniformLocation(Result.Program, "uFloorEnd"), Fog->End);
   glUniform3fv(glGetUniformLocation(Result.Program, "uFogColor"), 1, Fog->Color);
   glUniform1f(glGetUniformLocation(Result.Program, "uHandOffRadius"),
               (float)LOD_HAND_OFF_RADIUS);
@@ -1345,6 +1346,7 @@ static void SetProgramFog(GLuint Program, bool Enabled, float End) {
   glUniform1i(glGetUniformLocation(Program, "uFogEnabled"), Enabled ? 1 : 0);
   glUniform2f(glGetUniformLocation(Program, "uFogRange"), End * LOD_FOG_START_FRACTION,
               End);
+  glUniform1f(glGetUniformLocation(Program, "uFloorEnd"), End);
 }
 
 void GlLodSetFog(bool Enabled, float End) {

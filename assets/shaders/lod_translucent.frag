@@ -60,6 +60,8 @@ uniform sampler2D uOpaqueDepth;
 uniform vec3 uDepthTerms;
 uniform float uEmptyDepth;
 uniform float uWaterLayer;
+// Horizontal distance, in blocks, past which no floor is drawn.
+uniform float uFloorEnd;
 
 // Light lost per block of water, before the tint's share.
 const float WATER_ABSORPTION = 0.28;
@@ -68,6 +70,12 @@ const float WATER_SLANT = 0.05;
 // Brightness of the deep, and of the surface over it, times the tint.
 const float WATER_DEEP = 0.32;
 const float WATER_SURFACE = 0.80;
+// The same two over a floor far below, and the depths of water, straight down,
+// between which the first pair turns into the second.
+const float WATER_ABYSS_DEEP = 0.10;
+const float WATER_ABYSS_SURFACE = 0.45;
+const float WATER_SINK_START = 40.0;
+const float WATER_SINK_END = 180.0;
 // BehindWater's answer where nothing is.
 const float NOTHING_BEHIND = -1.0;
 
@@ -90,9 +98,28 @@ float WaterClearness(float behind) {
     return exp(-blocks * WATER_ABSORPTION * murk * sqrt(murk));
 }
 
-vec3 ShadeWater(vec3 rgb, float baseAlpha, float clear, out float alpha) {
-    vec3 surface = rgb * mix(WATER_SURFACE, 1.0, clear) * baseAlpha;
-    vec3 deep = fragTint * (WATER_DEEP * (1.0 - clear) * (1.0 - baseAlpha));
+// How far the tone has sunk toward the abyss's. It takes the depth alone, not
+// the slanted way to the floor, or the whole horizon would turn black. With
+// nothing behind, the depth is unknown and the tone stays that of a usual sea;
+// it returns to that tone before the drawn floor ends, so the end does not show.
+float WaterSink(float behind) {
+    if (behind == NOTHING_BEHIND) {
+        return 0.0;
+    }
+    float ratio = behind * gl_FragCoord.w;
+    float depth = max(ratio - 1.0, 0.0) * abs(fragRelative.y);
+    float floorAway = ratio * length(fragRelative.xz);
+    float known = 1.0 - smoothstep(0.6 * uFloorEnd, 0.95 * uFloorEnd, floorAway);
+    return smoothstep(WATER_SINK_START, WATER_SINK_END, depth) * known;
+}
+
+vec3 ShadeWater(vec3 rgb, float baseAlpha, float behind, out float alpha) {
+    float clear = WaterClearness(behind);
+    float sink = WaterSink(behind);
+    float surfaceTone = mix(WATER_SURFACE, WATER_ABYSS_SURFACE, sink);
+    float deepTone = mix(WATER_DEEP, WATER_ABYSS_DEEP, sink);
+    vec3 surface = rgb * mix(surfaceTone, 1.0, clear) * baseAlpha;
+    vec3 deep = fragTint * (deepTone * (1.0 - clear) * (1.0 - baseAlpha));
     alpha = 1.0 - ((1.0 - baseAlpha) * clear);
     return (surface + deep) / alpha;
 }
@@ -137,7 +164,7 @@ void main() {
     rgb *= fragLight;
     float alpha = base.a;
     if (uMediumDistance <= 0.0 && abs(fragLayer - uWaterLayer) < 0.5) {
-        rgb = ShadeWater(rgb, base.a, WaterClearness(BehindWater()), alpha);
+        rgb = ShadeWater(rgb, base.a, BehindWater(), alpha);
     }
     finalColor = vec4(ApplyFog(rgb), alpha);
 }

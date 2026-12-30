@@ -14,10 +14,11 @@
 #define WATER_VIEW_DISTANCE 96.0F
 #define WATER_COLOR_SCALE 0.80F
 
-// The water's colour fades to this share of itself at this depth below the sea.
-// It follows the eye's height alone, so no overhang or shore makes it jump.
-#define WATER_DEEP_LIGHT 0.35F
-#define WATER_DEEP_DEPTH 96.0F
+// The water's colour darkens as exp(-d * (rate + curve * d)) at d blocks below
+// the sea: about a third is left at 90 and 4 percent at 200. It follows the
+// eye's height alone, so no overhang or shore makes it jump.
+#define WATER_SINK_RATE 0.0068F
+#define WATER_SINK_CURVE 0.0000466F
 
 #define COLOR_CHANNEL_MAX_F 255.0F
 #define CELL_HALF 0.5F
@@ -87,8 +88,9 @@ RenderMedium GetEyeMedium(World *WorldVal, Vec3 Eye) {
   Cell[1]++;
   AddLayerTint(WorldVal, Cell, Fraction, Own, Fraction[1], Tint);
 
-  float Depth = fminf(fmaxf((float)SEA_LEVEL - Eye.y, 0.0F) / WATER_DEEP_DEPTH, 1.0F);
-  float Scale = WATER_COLOR_SCALE * (1.0F + ((WATER_DEEP_LIGHT - 1.0F) * Depth));
+  float Depth = fmaxf((float)SEA_LEVEL - Eye.y, 0.0F);
+  float Scale = WATER_COLOR_SCALE *
+                expf(-Depth * (WATER_SINK_RATE + (WATER_SINK_CURVE * Depth)));
   Result.Distance = WATER_VIEW_DISTANCE;
   for (int Channel = 0; Channel < CHANNELS; Channel++) {
     Result.Color[Channel] = Tint[Channel] * Scale;

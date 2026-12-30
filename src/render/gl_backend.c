@@ -80,6 +80,7 @@ typedef struct {
   GLint NearestDepthLoc;
   GLint ChunkDepthTermsLoc;
   GLint WaterLayerLoc;
+  GLint FloorEndLoc;
 } ChunkProgram;
 
 // How recorded chunk draws reach the GPU. Every tier draws the same meshes with
@@ -189,6 +190,8 @@ typedef struct {
   // hand-off and never shows on a 1:1-only frame.
   float FogEnd;
   float ChunkFogEnd;
+  // RenderSetViewDistance's reach of the 1:1 floor.
+  float ViewDistance;
   bool FogEnabled;
   bool ChunkFogActive;
   // RenderSetMedium's last description, which every program holds.
@@ -402,6 +405,7 @@ static ChunkProgram LoadChunkProgram(const char *FragmentPath) {
   Result.NearestDepthLoc = glGetUniformLocation(Result.Program, "uNearestDepth");
   Result.ChunkDepthTermsLoc = glGetUniformLocation(Result.Program, "uChunkDepthTerms");
   Result.WaterLayerLoc = glGetUniformLocation(Result.Program, "uWaterLayer");
+  Result.FloorEndLoc = glGetUniformLocation(Result.Program, "uFloorEnd");
 
   glUseProgram(Result.Program);
   glUniform1i(glGetUniformLocation(Result.Program, "uBlockArray"),
@@ -1693,6 +1697,8 @@ static void BeginWaterDepth(BackendState *State) {
   glUniform1f(Program->NearestDepthLoc, Depth.NearestDepth);
   glUniform3fv(Program->ChunkDepthTermsLoc, 1, Depth.ChunkDepthTerms);
   glUniform1f(Program->WaterLayerLoc, State->WaterLayer);
+  glUniform1f(Program->FloorEndLoc,
+              (State->HandOffRadius > 0.0F) ? State->FogEnd : State->ViewDistance);
 }
 
 static void EndWaterDepth(const BackendState *State) {
@@ -2052,6 +2058,8 @@ void RenderSetMedium(const RenderMedium *Medium) {
 const RenderMedium *RenderGetMedium(void) { return &GetBackendState()->Medium; }
 
 float RenderGetNearFarPlane(void) { return (float)GL_MATH_CULL_FAR; }
+
+void RenderSetViewDistance(float Blocks) { GetBackendState()->ViewDistance = Blocks; }
 
 void RenderSetLodHandOff(bool LodDrawn) {
   BackendState *State = GetBackendState();
