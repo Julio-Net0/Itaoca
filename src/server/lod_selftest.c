@@ -1694,6 +1694,7 @@ static bool TestMeshJournal(const TestBlocks *B) {
     int Voxel[3];
     LodVoxel Value;
     unsigned Around;
+    bool FromAir;
   } Cases[] = {
       {"sky light", 1, {0, 0, 0}, LodVoxelWithSkyLight(Stone, 3), 0},
       {"inner block", 1, {1, LAST - 1, MIDDLE}, Dirt, OOO},
@@ -1703,6 +1704,9 @@ static bool TestMeshJournal(const TestBlocks *B) {
       {"inner biome", 1, {LOW_OUT, 0, HIGH_OUT}, OtherBiome, OOO},
       {"margin biome", 1, {LOW_IN, 0, HIGH_IN}, OtherBiome, OOO | NOO | OOP},
       {"level-2 border biome", 2, {0, 0, 0}, OtherBiome, OOO},
+      // Air holds biome 0 (Plains): only the block tells the two apart.
+      {"margin air to Plains", 1, {LOW_IN, MIDDLE, HIGH_IN},
+       LodVoxelMake(B->Stone, 0), OOO | NOO | OOP, true},
       {"border water drop", 1, {0, 0, 0}, LodVoxelWithWaterDrop(Stone, DROP), OOO}};
   LodStoreConfig Config;
   LodStoreDefaultConfig(&Config);
@@ -1720,6 +1724,13 @@ static bool TestMeshJournal(const TestBlocks *B) {
     for (int Octant = 0; Octant < TEST_CHUNKS; Octant++) {
       (void)LodStoreWritePatchDeferred(&Store, Level, Octant & 1, (Octant >> 1) & 1,
                                        (Octant >> 2) & 1, &Patch, LOD_ORIGIN_INGESTED);
+    }
+    if (Cases[Case].FromAir) {
+      Patch.Voxels[LodPatchIndex(Voxel[0] % LOD_PATCH_SIZE, Voxel[1] % LOD_PATCH_SIZE,
+                                 Voxel[2] % LOD_PATCH_SIZE)] = LOD_VOXEL_AIR;
+      (void)LodStoreWritePatchDeferred(
+          &Store, Level, Voxel[0] / LOD_PATCH_SIZE, Voxel[1] / LOD_PATCH_SIZE,
+          Voxel[2] / LOD_PATCH_SIZE, &Patch, LOD_ORIGIN_INGESTED);
     }
     const LodSection *Section = LodStoreFind(&Store, Level, 0, 0, 0);
     uint64_t Seq = Store.JournalSeq;

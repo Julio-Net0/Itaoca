@@ -462,7 +462,9 @@ static int MarginSide(int At, int Margin) {
 
 // The sections (LodJournalEntry.Around) whose mesh reads a bit that changed in
 // the voxel at (X, Y, Z).
-static uint32_t AroundOfVoxel(LodVoxel Difference, int Level, int X, int Y, int Z) {
+static uint32_t AroundOfVoxel(LodVoxel Old, LodVoxel New, int Level, int X, int Y,
+                              int Z) {
+  LodVoxel Difference = Old ^ New;
   if ((Difference & LOD_VOXEL_MESH_MASK) == 0U) {
     return 0U;
   }
@@ -477,7 +479,11 @@ static uint32_t AroundOfVoxel(LodVoxel Difference, int Level, int X, int Y, int 
                 AroundBit(Dx, Dy, Dz);
     }
   }
-  if (Level == 1 && LodVoxelBiome(Difference) != 0U) {
+  // The level-1 tint reads a side neighbour's biomes and which of its voxels are
+  // air. Air holds biome 0, so a Plains block in its place changes no biome bit.
+  bool AirChanged = (LodVoxelBlock(Old) == BLOCK_ID_AIR) !=
+                    (LodVoxelBlock(New) == BLOCK_ID_AIR);
+  if (Level == 1 && (LodVoxelBiome(Difference) != 0U || AirChanged)) {
     Around |= AroundBit(MarginSide(X, LOD_MESH_BIOME_MARGIN), 0, 0) |
               AroundBit(0, 0, MarginSide(Z, LOD_MESH_BIOME_MARGIN));
   }
@@ -760,7 +766,7 @@ static bool ApplyCells(LodVoxel *Voxels, const LodPatch8 *Patch,
           int Target = LodVoxelIndex(AtX, AtY, AtZ);
           LodVoxel Value = Patch->Voxels[LodPatchIndex(PatchX, PatchY, PatchZ)];
           if (Voxels[Target] != Value) {
-            *Around |= AroundOfVoxel(Voxels[Target] ^ Value, Level, AtX, AtY, AtZ);
+            *Around |= AroundOfVoxel(Voxels[Target], Value, Level, AtX, AtY, AtZ);
             Voxels[Target] = Value;
             Changed = true;
           }

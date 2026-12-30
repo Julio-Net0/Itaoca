@@ -61,10 +61,10 @@ typedef struct {
 // around it on its level (bit (Dx + 1) * 9 + (Dy + 1) * 3 + (Dz + 1), itself
 // included) have a mesh that reads what changed. A mesh reads the blocks of
 // its neighbours' nearest voxels, diagonals included, and on level 1 also the
-// biomes of the LOD_MESH_BIOME_MARGIN nearest layers of its four side
-// neighbours. None when only what the selection reads changed, such as the
-// cells present; a patch write that changes neither is not recorded. An
-// eviction or a whole-section write names all of them.
+// biomes, and which voxels are air, of the LOD_MESH_BIOME_MARGIN nearest layers
+// of its four side neighbours. None when only what the selection reads changed,
+// such as the cells present; a patch write that changes neither is not
+// recorded. An eviction or a whole-section write names all of them.
 typedef struct {
   LodStoreKey Key;
   uint32_t Around;

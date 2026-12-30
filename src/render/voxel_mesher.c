@@ -628,20 +628,76 @@ _Static_assert(VOXEL_LOD_TINT_SOURCES * CHUNK_SIZE <=
                    (int)(sizeof(((VoxelLodBiomes *)NULL)->BlendDone) * CHAR_BIT),
                "every blended tint layer has a bit in VoxelLodBiomes.BlendDone");
 
+// Voxels per biome cell side at level 1: the blend samples every other voxel
+// column of VoxelLodBiomes.Cells.
+enum { LOD_TINT_STEP = 2 };
+
+// LOD air stores no biome, but a chunk's blend reads one in every cell, the
+// column's own in the air above its ground: air voxels are marked so the
+// level-1 blend can take it from the column. No biome id is this high.
+enum { LOD_BIOME_UNKNOWN = 0xFF };
+
+static unsigned char LodCellBiome(LodVoxel Voxel) {
+    // All ones for air, without a branch.
+    unsigned Unknown = 0U - (unsigned)(LodVoxelBlock(Voxel) == BLOCK_ID_AIR);
+    return (unsigned char)(LodVoxelBiome(Voxel) | Unknown);
+}
+
+// Gives each unknown entry of a line the known one before it, or else the one
+// after it.
+static void FillUnknownBiomes(unsigned char *Line, int Stride, int Count) {
+    unsigned char Last = LOD_BIOME_UNKNOWN;
+    for (int Idx = 0; Idx < Count; Idx++) {
+        unsigned char *Cell = &Line[(ptrdiff_t)Idx * Stride];
+        if (*Cell == LOD_BIOME_UNKNOWN) {
+            *Cell = Last;
+        } else {
+            Last = *Cell;
+        }
+    }
+    Last = LOD_BIOME_UNKNOWN;
+    for (int Idx = Count - 1; Idx >= 0; Idx--) {
+        unsigned char *Cell = &Line[(ptrdiff_t)Idx * Stride];
+        if (*Cell == LOD_BIOME_UNKNOWN) {
+            *Cell = Last;
+        } else {
+            Last = *Cell;
+        }
+    }
+}
+
+// The voxel columns the blend samples (every other one) take, in their air,
+// the biome of the ground below, or else of what is above.
+static void FillAirColumns(VoxelLodBiomes *Biomes) {
+    for (int X = 0; X < VOXEL_LOD_BIOME_SPAN; X += LOD_TINT_STEP) {
+        for (int Z = 0; Z < VOXEL_LOD_BIOME_SPAN; Z += LOD_TINT_STEP) {
+            FillUnknownBiomes(&Biomes->Cells[X][0][Z], VOXEL_LOD_BIOME_SPAN,
+                              CHUNK_SIZE);
+        }
+    }
+}
+
 // The blended corner tints of one Source on layer Y of a level-1 section
 // (VoxelLodBiomes.BlendTint[Source][..][Y][..]): two voxels make a cell, so
 // the cell grid is every other voxel of Cells.
 static void BlendLodTintLayer(VoxelLodBiomes *Biomes, int Source, int Y) {
-    enum { CELL_VOXELS = 2, CELLS = VOXEL_LOD_BIOME_SPAN / CELL_VOXELS };
+    enum { CELLS = VOXEL_LOD_BIOME_SPAN / LOD_TINT_STEP };
     unsigned char Ids[CELLS * CELLS];
     Color8 Blended[VOXEL_LOD_TINT_SPAN * VOXEL_LOD_TINT_SPAN];
     for (int Cx = 0; Cx < CELLS; Cx++) {
         for (int Cz = 0; Cz < CELLS; Cz++) {
             int Cell = (Cx * CELLS) + Cz;
-            int Vx = Cx * CELL_VOXELS;
-            int Vz = Cz * CELL_VOXELS;
+            int Vx = Cx * LOD_TINT_STEP;
+            int Vz = Cz * LOD_TINT_STEP;
             Ids[Cell] = Biomes->Cells[Vx][Y][Vz];
         }
+    }
+    // A column of air alone takes a neighbour's biome, along Z, then along X.
+    for (int Cx = 0; Cx < CELLS; Cx++) {
+        FillUnknownBiomes(&Ids[(ptrdiff_t)Cx * CELLS], 1, CELLS);
+    }
+    for (int Cz = 0; Cz < CELLS; Cz++) {
+        FillUnknownBiomes(&Ids[Cz], CELLS, CELLS);
     }
     BlendBiomeTints(Ids, CELLS, CELLS, (TintSource)(TINT_GRASS + Source), Blended);
     for (int Tx = 0; Tx < VOXEL_LOD_TINT_SPAN; Tx++) {
@@ -666,6 +722,9 @@ static Color8 LodBlendedTint(VoxelLodBiomes *Biomes, int Lx, int Ly, int Lz,
     int Index = (int)Source - TINT_GRASS;
     uint64_t Layer = UINT64_C(1) << (unsigned)((Index * CHUNK_SIZE) + Ly);
     if ((Biomes->BlendDone & Layer) == 0U) {
+        if (Biomes->BlendDone == 0U) {
+            FillAirColumns(Biomes);
+        }
         BlendLodTintLayer(Biomes, Index, Ly);
         Biomes->BlendDone |= Layer;
     }
@@ -1282,17 +1341,23 @@ static void FillTransitionMargin(ChunkSnapshot *Grid, int Axis, bool Positive) {
     }
 }
 
+_Static_assert(VOXEL_LOD_BIOME_MARGIN % LOD_TINT_STEP == 0,
+               "the sampled columns of the margin and the section line up");
+
 // The biome margin side Face (0..3: -X, +X, -Z, +Z) from that neighbour: its
-// MARGIN layers nearest the section, or the section's own edge repeated.
+// MARGIN layers nearest the section, or the section's own edge repeated. Only
+// the columns the blend samples are read, every other one, which on the
+// negative sides are the odd layers out from the section.
 static void FillBiomeMargin(VoxelLodBiomes *Biomes, const LodSection *Neighbour,
                             int Face) {
     int Axis = (Face < 2) ? 0 : 2;
     bool Positive = (Face % 2) == 1;
-    for (int Layer = 0; Layer < VOXEL_LOD_BIOME_MARGIN; Layer++) {
+    for (int Layer = Positive ? 0 : 1; Layer < VOXEL_LOD_BIOME_MARGIN;
+         Layer += LOD_TINT_STEP) {
         int Target = Positive ? LOD_SECTION_SIZE + Layer : -1 - Layer;
         int Source = Positive ? Layer : LOD_SECTION_SIZE - 1 - Layer;
         int OwnEdge = Positive ? LOD_SECTION_SIZE - 1 : 0;
-        for (int A = 0; A < LOD_SECTION_SIZE; A++) {
+        for (int A = 0; A < LOD_SECTION_SIZE; A += LOD_TINT_STEP) {
             for (int Y = 0; Y < LOD_SECTION_SIZE; Y++) {
                 int Tx = (Axis == 0) ? Target : A;
                 int Tz = (Axis == 0) ? A : Target;
@@ -1300,7 +1365,7 @@ static void FillBiomeMargin(VoxelLodBiomes *Biomes, const LodSection *Neighbour,
                 if (Neighbour != NULL) {
                     int Sx = (Axis == 0) ? Source : A;
                     int Sz = (Axis == 0) ? A : Source;
-                    Biome = (unsigned char)LodVoxelBiome(LodSectionGet(Neighbour, Sx, Y, Sz));
+                    Biome = LodCellBiome(LodSectionGet(Neighbour, Sx, Y, Sz));
                 } else {
                     Biome = (Axis == 0) ? LodBiomeAt(Biomes, OwnEdge, Y, A)
                                         : LodBiomeAt(Biomes, A, Y, OwnEdge);
@@ -1323,7 +1388,8 @@ static void FillBiomeCorners(VoxelLodBiomes *Biomes) {
             for (int Y = 0; Y < LOD_SECTION_SIZE; Y++) {
                 Biomes->Cells[X][Y][Z] = Biomes->Cells[X][Y][VOXEL_LOD_BIOME_MARGIN];
                 Biomes->Cells[X][Y][VOXEL_LOD_BIOME_SPAN - 1 - Z] =
-                    Biomes->Cells[X][Y][VOXEL_LOD_BIOME_MARGIN + LOD_SECTION_SIZE - 1];
+                    Biomes->Cells[X][Y][VOXEL_LOD_BIOME_MARGIN + LOD_SECTION_SIZE -
+                                        LOD_TINT_STEP];
             }
         }
     }
@@ -1439,7 +1505,7 @@ void VoxelPrepareLodSection(VoxelLodInput *Input, LodVoxel Decoded[LOD_SECTION_V
                 Grid->Blocks[X + 1][Y + 1][Z + 1] = LodVoxelBlock(Voxel);
                 Input->Biomes.Cells[X + VOXEL_LOD_BIOME_MARGIN][Y]
                                    [Z + VOXEL_LOD_BIOME_MARGIN] =
-                    (unsigned char)LodVoxelBiome(Voxel);
+                    LodCellBiome(Voxel);
                 Input->Biomes.WaterDrop[X][Y][Z] =
                     (unsigned char)LodVoxelWaterDrop(Voxel);
             }

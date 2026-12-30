@@ -114,7 +114,9 @@ typedef struct VoxelLodBiomes {
   // [X + MARGIN][Y][Z + MARGIN]: the section's voxel biomes and, around them,
   // the nearest layers of its four side neighbours (its own edge repeated
   // where a neighbour is absent, and at the corners). Only Blend reads the
-  // margin, so without it the margin holds nothing valid.
+  // margin, so without it the margin holds nothing valid. The blend samples
+  // every other column, and only those of the side margins are set. An air
+  // voxel holds no biome id until the blend fills it from its column.
   unsigned char Cells[VOXEL_LOD_BIOME_SPAN][CHUNK_SIZE][VOXEL_LOD_BIOME_SPAN];
   // The section's own voxels' water surface drop (LodVoxelWaterDrop), in
   // sixteenths of a voxel; 0 everywhere but river and lake surfaces.
