@@ -171,6 +171,12 @@ static int PickOrientation(const Prefab *PrefabVal, uint64_t Hash) {
   return Code;
 }
 
+int FeatureOrientation(const Prefab *Structure, int WorldX, int WorldZ,
+                       uint64_t Seed) {
+  return PickOrientation(Structure,
+                         HashCell(WorldX, WorldZ, Seed ^ STRUCTURE_ORIENT_SALT));
+}
+
 PrefabReach MaxPrefabReach(void) {
   PrefabReach Reach = {0, 0, 0, 0};
   int Count = GetLoadedPrefabsCount();
@@ -474,9 +480,8 @@ void PlaceChunkFeatures(Chunk *ChunkVal, ColumnCache *Cache, bool AllowSkip) {
       // existence and kind draws, then is masked by the prefab's flags. Keyed on
       // the anchor column, every chunk re-deriving an overhanging structure
       // agrees on its orientation.
-      uint64_t OrientHash = HashCell(Candidate.WorldX, Candidate.WorldZ,
-                                     Seed ^ STRUCTURE_ORIENT_SALT);
-      int Orientation = PickOrientation(Structure, OrientHash);
+      int Orientation =
+          FeatureOrientation(Structure, Candidate.WorldX, Candidate.WorldZ, Seed);
 
       StampPrefabIntoChunk(ChunkVal, Structure, Candidate.WorldX,
                            Candidate.Surface + 1, Candidate.WorldZ,
@@ -678,9 +683,8 @@ bool FeatureCellPlacement(int CellX, int CellZ, uint64_t Seed,
       .WorldX = Candidate.WorldX,
       .WorldZ = Candidate.WorldZ,
       .Surface = Candidate.Surface,
-      .Orientation = PickOrientation(
-          Candidate.Structure, HashCell(Candidate.WorldX, Candidate.WorldZ,
-                                        Seed ^ STRUCTURE_ORIENT_SALT)),
+      .Orientation = FeatureOrientation(Candidate.Structure, Candidate.WorldX,
+                                        Candidate.WorldZ, Seed),
       .Structure = Candidate.Structure};
   return true;
 }

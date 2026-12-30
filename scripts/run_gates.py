@@ -115,7 +115,6 @@ KNOWN_FAILURES: tuple[KnownFailure, ...] = (
     )),
     KnownFailure("--test-lod", "1", (
         "LOD_TEST: FAIL synthetic light follows the terrain",
-        "LOD_TEST: FAIL level 3 agreement with trees above its minimums (94/25)",
     )),
 )
 

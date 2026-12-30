@@ -25,12 +25,13 @@
 //     height on every level, so levels meet over water without a crack.
 //
 //   - Trees come from the structure pass's own grid and rolls as their
-//     prefabs' leaf envelopes: stamped tree by tree above the top up to level
-//     3, and from level 4 on turning the top voxel itself to leaves, with the
-//     chance a level-3 voxel shows a canopy, so no canopy stands a coarse voxel
-//     above the ground (see lod_gen.c).
+//     prefabs' own leaves and trunks: up to level 3 stamped tree by tree at
+//     level 1 and halved with the rule real chunks follow (lod_canopy.h), and
+//     from level 4 on turning the top voxel itself to leaves, with the chance a
+//     level-3 voxel shows a canopy, so no canopy stands a coarse voxel above
+//     the ground (see lod_gen.c).
 //
-// No caves beyond the top, no other structures, trunks or flora. Everything is
+// No caves beyond the top, no other structures or flora. Everything is
 // a pure function of (level, position, seed), so a column is the same
 // whichever thread generates it and in whatever order.
 //
@@ -54,7 +55,7 @@ enum {
 
 typedef struct LodGenScratch LodGenScratch;
 
-// About 32 KB of samples and voxels; NULL when out of memory.
+// About 100 KB of samples and voxels; NULL when out of memory.
 LodGenScratch *LodGenScratchCreate(void);
 void LodGenScratchFree(LodGenScratch *Scratch);
 

@@ -6,6 +6,7 @@
 #include "world/biome.h"
 #include "world/chunk.h"
 #include "world/feature.h"
+#include "world/lod/lod_canopy.h"
 #include "world/lod/lod_downsample.h"
 #include "world/lod/lod_gen.h"
 #include "world/lod/lod_store.h"
@@ -77,8 +78,9 @@ enum {
 // terrain (no trees): class of every voxel in the band around the surface,
 // exact and +-1 voxel column height, and the top voxel's block where the
 // heights agree. Against the real chunks with trees and flora: class of every
-// voxel in the band (synthetic canopies included) and the overlap of the leaf
-// voxels over each column (intersection over union, in the canopy band).
+// voxel in the band (synthetic canopies included), exact column height and the
+// overlap of the leaf voxels over each column (intersection over union, in the
+// canopy band).
 //
 // They are measured on the regions around the spawn, so they follow the
 // terrain there and are recorded per generator version; a version without an
@@ -218,14 +220,15 @@ static const AgreementMinimums AGREEMENT_MINIMUMS[] = {
      .TreeOccupancy = {0.0, 97.0, 95.5, 94.0},
      .CanopyIou = {0.0, 50.0, 40.0, 25.0}},
     // Coral reefs (B5d): mixed reef floors, coral heads and submerged plants
-    // under water; minimums as in version 19.
+    // under water; minimums as in version 19. Canopies since crowns are thinned
+    // and stamped in their prefabs' own shape: measured L1/L2/L3 97.3/92.8/83.3.
     {.Version = 20,
      .Occupancy = {0.0, 95.0, 95.0, 95.0},
      .TopExact = {0.0, 95.0, 95.0, 90.0},
      .TopNear = {0.0, 98.0, 98.0, 98.0},
      .Surface = {0.0, 94.0, 92.0, 88.0},
      .TreeOccupancy = {0.0, 97.0, 95.5, 94.0},
-     .CanopyIou = {0.0, 50.0, 40.0, 25.0}},
+     .CanopyIou = {0.0, 90.0, 60.0, 60.0}},
 };
 
 static const AgreementMinimums *FindAgreementMinimums(void) {
@@ -590,6 +593,18 @@ static LodClass VoxelClass(LodVoxel Voxel) {
   return LodClassifyBlock(LodVoxelBlock(Voxel));
 }
 
+// A stamped tree's trunk: opaque like terrain, but standing on it.
+static bool IsTrunk(LodVoxel Voxel) {
+  int Count = GetLoadedPrefabsCount();
+  for (int Idx = 0; Idx < Count; Idx++) {
+    const Prefab *Tree = GetPrefabByIndex(Idx);
+    if (Tree->Canopy.HasCanopy && LodVoxelBlock(Voxel) == Tree->Canopy.TrunkBlock) {
+      return true;
+    }
+  }
+  return false;
+}
+
 typedef struct {
   int64_t Columns;
   int64_t TopExact;
@@ -618,38 +633,49 @@ static int RealTop(const LodStore *Store, int Level, int X, int Z, int Low, int 
   return INT_MIN;
 }
 
-static int SyntheticTop(const Collected *In, int I, int K, int Low, int High) {
+static int SyntheticTop(const Collected *In, int I, int K, int Low, int High,
+                        bool IgnoreTrees) {
   for (int Y = High; Y >= Low; Y--) {
     LodVoxel Voxel = LOD_VOXEL_AIR;
-    if (CollectedVoxel(In, I, Y, K, &Voxel) && VoxelClass(Voxel) == LOD_CLASS_OPAQUE) {
+    if (CollectedVoxel(In, I, Y, K, &Voxel) && VoxelClass(Voxel) == LOD_CLASS_OPAQUE &&
+        !(IgnoreTrees && IsTrunk(Voxel))) {
       return Y;
     }
   }
   return INT_MIN;
 }
 
-// Against bare terrain the synthetic canopies have nothing to match: they count
+// Against bare terrain the synthetic trees have nothing to match: they count
 // as the air they stand in, so terrain fidelity is measured on its own.
-static LodClass SyntheticClass(LodVoxel Voxel, bool IgnoreLeaves) {
+static LodClass SyntheticClass(LodVoxel Voxel, bool IgnoreTrees) {
   LodClass Class = VoxelClass(Voxel);
-  return (IgnoreLeaves && Class == LOD_CLASS_LEAVES) ? LOD_CLASS_AIR : Class;
+  return (IgnoreTrees && (Class == LOD_CLASS_LEAVES || IsTrunk(Voxel))) ? LOD_CLASS_AIR
+                                                                      : Class;
 }
 
 static void CompareColumn(const LodStore *Store, const Collected *Synth, int Level,
                           int SectionX, int SectionZ, int Low, int High,
-                          bool IgnoreLeaves, Agreement *Out) {
+                          bool IgnoreTrees, Agreement *Out) {
   int SeaVoxel = LodFloorShift(SEA_LEVEL, Level);
   for (int I = 0; I < LOD_SECTION_SIZE; I++) {
     for (int K = 0; K < LOD_SECTION_SIZE; K++) {
       int X = (SectionX * LOD_SECTION_SIZE) + I;
       int Z = (SectionZ * LOD_SECTION_SIZE) + K;
       int Real = RealTop(Store, Level, X, Z, Low, High);
-      int Syn = SyntheticTop(Synth, I, K, Low, High);
+      int Syn = SyntheticTop(Synth, I, K, Low, High, IgnoreTrees);
       if (Real == INT_MIN || Syn == INT_MIN || Real == High) {
         continue;
       }
-      Out->Columns++;
       int Diff = Real - Syn;
+      // From level 2 on a crown may stand in the terrain's top voxel. Bare
+      // terrain cannot tell; the comparison with trees judges those columns.
+      LodVoxel Over = LOD_VOXEL_AIR;
+      (void)CollectedVoxel(Synth, I, Syn + 1, K, &Over);
+      if (IgnoreTrees && LodCanopyThinned(Level) && Diff == 1 &&
+          VoxelClass(Over) == LOD_CLASS_LEAVES) {
+        continue;
+      }
+      Out->Columns++;
       Out->TopExact += (Diff == 0) ? 1 : 0;
       Out->TopNear += (Diff >= -1 && Diff <= 1) ? 1 : 0;
       if (Diff == 0) {
@@ -686,7 +712,7 @@ static void CompareColumn(const LodStore *Store, const Collected *Synth, int Lev
         }
         Out->Voxels++;
         Out->VoxelsSame += (VoxelClass(RealVoxel(Store, Level, X, Y, Z)) ==
-                            SyntheticClass(SynVoxel, IgnoreLeaves))
+                            SyntheticClass(SynVoxel, IgnoreTrees))
                                ? 1
                                : 0;
       }
@@ -696,7 +722,7 @@ static void CompareColumn(const LodStore *Store, const Collected *Synth, int Lev
 
 static void CompareRegion(const LodStore *Store, LodGenScratch *Scratch,
                           Collected *Synth, const Region *R, uint64_t Seed,
-                          bool IgnoreLeaves, Agreement Out[AGREEMENT_LEVELS + 1]) {
+                          bool IgnoreTrees, Agreement Out[AGREEMENT_LEVELS + 1]) {
   for (int Level = 1; Level <= AGREEMENT_LEVELS; Level++) {
     int Step = 1 << Level;
     // Voxels wholly inside the ingested chunk rows, one voxel in from each end
@@ -710,7 +736,7 @@ static void CompareRegion(const LodStore *Store, LodGenScratch *Scratch,
       for (int B = 0; B < Columns; B++) {
         Generate(Scratch, Synth, Level, BaseX + A, BaseZ + B, Seed);
         CompareColumn(Store, Synth, Level, BaseX + A, BaseZ + B, Low, High,
-                      IgnoreLeaves, &Out[Level]);
+                      IgnoreTrees, &Out[Level]);
       }
     }
   }
@@ -797,13 +823,155 @@ static bool TestAgreement(LodGenScratch *Scratch, Collected *Synth,
              Passed;
     double TreeOccupancy = Pct(F->VoxelsSame, F->Voxels);
     double CanopyIou = Pct(F->BothLeaves, F->RealLeaves + F->SynLeaves - F->BothLeaves);
+    double TreeTopExact = Pct(F->TopExact, F->Columns);
     (void)snprintf(What, sizeof(What),
                    "level %d agreement with trees above its minimums (%.0f/%.0f)", Level,
                    Min->TreeOccupancy[Level], Min->CanopyIou[Level]);
     Passed = Check(TreeOccupancy >= Min->TreeOccupancy[Level] &&
-                       CanopyIou >= Min->CanopyIou[Level],
+                       CanopyIou >= Min->CanopyIou[Level] &&
+                       TreeTopExact >= Min->TopExact[Level],
                    What) &&
              Passed;
+  }
+  return Passed;
+}
+
+// --- lone trees ---------------------------------------------------------------
+
+enum {
+  // Blocks per axis of the world a lone tree is downsampled in, its ground, and
+  // the offsets of its anchor tried per axis.
+  LONE_SPAN = 2 * CHUNK_SIZE,
+  LONE_GROUND = 4,
+  LONE_ANCHOR = 11,
+  LONE_OFFSETS = 8,
+  // Crowns shading fewer columns than this are drawn as one voxel anyway.
+  LONE_MIN_COLUMNS = 32
+};
+// Most a crown's area seen from above may grow at level 2, on average.
+static const double LONE_MAX_GROWTH = 1.6;
+
+typedef struct {
+  LodVoxel Blocks[OCTANTS][LOD_SECTION_VOLUME];
+  LodVoxel Section[LOD_SECTION_VOLUME];
+} LoneWorld;
+
+static LodVoxel *LoneBlock(LoneWorld *W, int X, int Y, int Z) {
+  int Octant = (X / CHUNK_SIZE) + (2 * (Y / CHUNK_SIZE)) + (4 * (Z / CHUNK_SIZE));
+  return &W->Blocks[Octant][LodVoxelIndex(X % CHUNK_SIZE, Y % CHUNK_SIZE, Z % CHUNK_SIZE)];
+}
+
+// One tree on flat ground, its cells as the structure pass stamps them.
+static void PlantLoneTree(LoneWorld *W, const Prefab *Tree, int AnchorX, int AnchorZ,
+                          int Ground, LodVoxel Soil) {
+  for (int X = 0; X < LONE_SPAN; X++) {
+    for (int Y = 0; Y < LONE_SPAN; Y++) {
+      for (int Z = 0; Z < LONE_SPAN; Z++) {
+        *LoneBlock(W, X, Y, Z) = (Y <= Ground) ? Soil : LOD_VOXEL_AIR;
+      }
+    }
+  }
+  for (int Idx = 0; Idx < Tree->CellCount; Idx++) {
+    int Dx = 0;
+    int Dy = 0;
+    int Dz = 0;
+    PrefabCellOffset(Tree, Idx, 0, &Dx, &Dy, &Dz);
+    int Y = Ground + 1 + Dy;
+    if (Y > Ground && Y < LONE_SPAN) {
+      *LoneBlock(W, AnchorX + Dx, Y, AnchorZ + Dz) =
+          LodCanonicalVoxel(Tree->Cells[Idx].BlockId, 0);
+    }
+  }
+}
+
+// Columns of the section that hold a leaf.
+static int LeafColumns(const LodVoxel Voxels[LOD_SECTION_VOLUME]) {
+  int Count = 0;
+  for (int X = 0; X < LOD_SECTION_SIZE; X++) {
+    for (int Z = 0; Z < LOD_SECTION_SIZE; Z++) {
+      bool Leaf = false;
+      for (int Y = 0; Y < LOD_SECTION_SIZE; Y++) {
+        Leaf = Leaf || VoxelClass(Voxels[LodVoxelIndex(X, Y, Z)]) == LOD_CLASS_LEAVES;
+      }
+      Count += Leaf ? 1 : 0;
+    }
+  }
+  return Count;
+}
+
+static void PastePatch(LodVoxel Voxels[LOD_SECTION_VOLUME], const LodPatch8 *Patch,
+                       int Octant) {
+  for (int X = 0; X < LOD_PATCH_SIZE; X++) {
+    for (int Y = 0; Y < LOD_PATCH_SIZE; Y++) {
+      for (int Z = 0; Z < LOD_PATCH_SIZE; Z++) {
+        Voxels[LodVoxelIndex(X + (LOD_PATCH_SIZE * (Octant & 1)),
+                             Y + (LOD_PATCH_SIZE * ((Octant >> 1) & 1)),
+                             Z + (LOD_PATCH_SIZE * (Octant >> 2)))] =
+            Patch->Voxels[LodPatchIndex(X, Y, Z)];
+      }
+    }
+  }
+}
+
+// Every tree standing alone keeps a leaf on levels 1-3 wherever it stands on
+// the coarse grid, and its crown does not grow past LONE_MAX_GROWTH at level 2.
+static bool TestLoneTrees(void) {
+  LoneWorld *W = (LoneWorld *)malloc(sizeof(LoneWorld));
+  if (!Check(W != NULL, "lone tree scratch allocation")) {
+    return false;
+  }
+  LodVoxel Soil = LodCanonicalVoxel(TerrainStoneBlockId(), 0);
+  bool Passed = true;
+  int Trees = 0;
+  double WorstGrowth = 0.0;
+  for (int Kind = 0; Kind < GetLoadedPrefabsCount(); Kind++) {
+    const Prefab *Tree = GetPrefabByIndex(Kind);
+    if (!Tree->Canopy.HasCanopy) {
+      continue;
+    }
+    Trees++;
+    int Missing = 0;
+    int64_t Shown = 0;
+    for (int Offset = 0; Offset < LONE_OFFSETS * LONE_OFFSETS * LONE_OFFSETS; Offset++) {
+      PlantLoneTree(W, Tree, LONE_ANCHOR + (Offset % LONE_OFFSETS),
+                    LONE_ANCHOR + ((Offset / LONE_OFFSETS) % LONE_OFFSETS),
+                    LONE_GROUND - (Offset / (LONE_OFFSETS * LONE_OFFSETS) / 2), Soil);
+      LodPatch8 Patch;
+      for (int Octant = 0; Octant < OCTANTS; Octant++) {
+        LodDownsampleVoxels(W->Blocks[Octant], &Patch);
+        PastePatch(W->Section, &Patch, Octant);
+      }
+      Missing += (LeafColumns(W->Section) == 0) ? 1 : 0;
+      for (int Level = LOD_CANOPY_THIN_MIN_LEVEL; Level <= LOD_CANOPY_THIN_MAX_LEVEL; Level++) {
+        LodDownsampleSection(W->Section, Level, &Patch);
+        for (int Idx = 0; Idx < LOD_SECTION_VOLUME; Idx++) {
+          W->Section[Idx] = LOD_VOXEL_AIR;
+        }
+        PastePatch(W->Section, &Patch, 0);
+        int Columns = LeafColumns(W->Section);
+        Missing += (Columns == 0) ? 1 : 0;
+        Shown += (Level == LOD_CANOPY_THIN_MIN_LEVEL) ? Columns : 0;
+      }
+    }
+    const int VOXEL_COLUMNS = 1 << (2 * LOD_CANOPY_THIN_MIN_LEVEL);
+    double Growth = (double)(Shown * VOXEL_COLUMNS) /
+                    (LONE_OFFSETS * LONE_OFFSETS * LONE_OFFSETS) /
+                    (double)Tree->Canopy.CanopyColumnsAbove[0];
+    if (Tree->Canopy.CanopyColumnsAbove[0] >= LONE_MIN_COLUMNS) {
+      WorstGrowth = (Growth > WorstGrowth) ? Growth : WorstGrowth;
+    }
+    char What[CHECK_TEXT_CHARS];
+    (void)snprintf(What, sizeof(What), "a lone %s keeps leaves on levels 1-%d (%d lost)",
+                   Tree->Name, LOD_CANOPY_THIN_MAX_LEVEL, Missing);
+    Passed = Check(Missing == 0, What) && Passed;
+  }
+  free(W);
+  Passed = Check(Trees > 0, "a tree prefab is loaded") && Passed;
+  Passed = Check(WorstGrowth <= LONE_MAX_GROWTH, "crowns keep their size at level 2") && Passed;
+  if (Passed) {
+    LogInfo("LOD_TEST: ok %d lone trees keep leaves on levels 1-%d, crowns at most %.2f "
+            "times their area at level 2",
+            Trees, LOD_CANOPY_THIN_MAX_LEVEL, WorstGrowth);
   }
   return Passed;
 }
@@ -974,7 +1142,7 @@ static const char *const SEAM_BIOMES[] = {
     "Forest",        "Birch Forest", "Taiga",  "Old Growth Taiga",
     "Dark Forest",   "Snowy Taiga",  "Jungle", "Mangrove Swamp",
     "Sparse Jungle", "Grove",        "Swamp"};
-enum { SEAM_COLUMNS = 3, SEAM_MIN_LAND = 128 };
+enum { SEAM_COLUMNS = 5, SEAM_MIN_LAND = 128 };
 // Shares agree within 10% of the stamped one, or 2 points where it is nearly
 // bare and a handful of voxels decide it.
 static const float SEAM_TOLERANCE = 0.10F;
@@ -1124,7 +1292,8 @@ static LodClass LightClass(LodVoxel Voxel) {
   if (LodVoxelBlock(Voxel) == TerrainIceBlockId()) {
     return LOD_CLASS_WATER;
   }
-  return VoxelClass(Voxel);
+  // Neither is a trunk the ground.
+  return IsTrunk(Voxel) ? LOD_CLASS_COUNT : VoxelClass(Voxel);
 }
 
 // Highest voxel of the column of a class; INT_MIN when none.
@@ -1373,6 +1542,7 @@ bool RunLodGenSelfTest(void) {
     Passed = TestDeterminism(Scratch, &Work, &Spawn, Seed) && Passed;
     Passed = TestHierarchy(Scratch, &Work, Children, &Spawn, Seed) && Passed;
     Passed = TestSyntheticPrecedence(&Spawn, Seed) && Passed;
+    Passed = TestLoneTrees() && Passed;
     Passed = TestSyntheticCanopies(Scratch, &Work, &Spawn, Seed) && Passed;
     Passed = TestCanopySeam(Scratch, &Work, &Spawn, Seed) && Passed;
     Passed = TestSyntheticLight(Scratch, &Work, &Spawn, Seed) && Passed;

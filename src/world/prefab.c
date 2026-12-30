@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 enum {
   MAX_FILES_LIMIT = 1024,
@@ -43,6 +44,7 @@ void InitPrefabRegistry(void) {
     while (Version != NULL) {
       Prefab *Older = Version->Replaced;
       free(Version->Cells);
+      free(Version->Crown);
       free(Version);
       Version = Older;
     }
@@ -305,20 +307,23 @@ static void PrefabAnchor(const Prefab *PrefabVal, int *OutX, int *OutY,
   *OutZ = PrefabVal->SizeZ / 2;
 }
 
-// Leaves are the see-through solid cubes: what the LOD keeps as foliage.
 static bool IsLeafBlock(BlockID Id) {
+  return Id != BLOCK_ID_AIR && BlockIsFoliage(GetBlockDef((int)Id));
+}
+
+static bool IsWoodBlock(BlockID Id) {
   const BlockType *Def = GetBlockDef((int)Id);
-  return Id != BLOCK_ID_AIR && Def->RenderType == BLOCK_RENDER_CUBE &&
-         Def->IsTransparent && Def->IsSolid;
+  return Id != BLOCK_ID_AIR && Def->RenderType == BLOCK_RENDER_CUBE && Def->IsSolid &&
+         !BlockIsFoliage(Def);
 }
 
 typedef struct {
   BlockID Ids[MAX_CANOPY_KINDS];
   int Counts[MAX_CANOPY_KINDS];
   int Count;
-} LeafTally;
+} BlockTally;
 
-static void TallyLeaf(LeafTally *Tally, BlockID Id) {
+static void TallyBlock(BlockTally *Tally, BlockID Id) {
   for (int Idx = 0; Idx < Tally->Count; Idx++) {
     if (Tally->Ids[Idx] == Id) {
       Tally->Counts[Idx]++;
@@ -332,6 +337,14 @@ static void TallyLeaf(LeafTally *Tally, BlockID Id) {
   }
 }
 
+static BlockID MostFrequent(const BlockTally *Tally) {
+  int Kind = 0;
+  for (int Idx = 1; Idx < Tally->Count; Idx++) {
+    Kind = (Tally->Counts[Idx] > Tally->Counts[Kind]) ? Idx : Kind;
+  }
+  return (Tally->Count > 0) ? Tally->Ids[Kind] : (BlockID)BLOCK_ID_AIR;
+}
+
 static PrefabCanopy MeasureCanopy(const Prefab *PrefabVal) {
   PrefabCanopy Out = {0};
   int AnchorX = 0;
@@ -339,60 +352,104 @@ static PrefabCanopy MeasureCanopy(const Prefab *PrefabVal) {
   int AnchorZ = 0;
   PrefabAnchor(PrefabVal, &AnchorX, &AnchorY, &AnchorZ);
 
-  bool Shaded[MAX_PREFAB_FOOTPRINT][MAX_PREFAB_FOOTPRINT] = {{false}};
-  int LayerLeaves[MAX_AXIS_SIZE + 1] = {0};
-  LeafTally Tally = {.Count = 0};
-  int Leaves = 0;
-  int Columns = 0;
-  int RadiusSq = 0;
-  int Low = MAX_AXIS_SIZE;
-  int High = 0;
+  // Heights with a leaf at or above them, per column.
+  int Heights[MAX_PREFAB_FOOTPRINT][MAX_PREFAB_FOOTPRINT] = {{0}};
+  BlockTally Leaves = {.Count = 0};
+  BlockTally Trunk = {.Count = 0};
+  int Radius = 0;
   for (int Idx = 0; Idx < PrefabVal->CellCount; Idx++) {
     PrefabCell Cell = PrefabVal->Cells[Idx];
-    if (!IsLeafBlock(Cell.BlockId)) {
+    if (IsLeafBlock(Cell.BlockId)) {
+      int *Height = &Heights[Cell.X][Cell.Z];
+      int Above = PrefabClamp((int)Cell.Y - AnchorY + 1, 1, PREFAB_CANOPY_HEIGHTS);
+      *Height = (Above > *Height) ? Above : *Height;
+      TallyBlock(&Leaves, Cell.BlockId);
+      Out.CanopyLeafCount++;
+    } else if (IsWoodBlock(Cell.BlockId)) {
+      TallyBlock(&Trunk, Cell.BlockId);
+    } else {
       continue;
     }
-    int Dx = (int)Cell.X - AnchorX;
-    int Dz = (int)Cell.Z - AnchorZ;
-    int DistSq = (Dx * Dx) + (Dz * Dz);
-    RadiusSq = (DistSq > RadiusSq) ? DistSq : RadiusSq;
-    Low = ((int)Cell.Y < Low) ? (int)Cell.Y : Low;
-    High = ((int)Cell.Y > High) ? (int)Cell.Y : High;
-    LayerLeaves[Cell.Y]++;
-    if (!Shaded[Cell.X][Cell.Z]) {
-      Shaded[Cell.X][Cell.Z] = true;
-      Columns++;
+    int Dx = abs((int)Cell.X - AnchorX);
+    int Dz = abs((int)Cell.Z - AnchorZ);
+    Radius = (Dx > Radius) ? Dx : Radius;
+    Radius = (Dz > Radius) ? Dz : Radius;
+  }
+  if (Leaves.Count == 0) {
+    return (PrefabCanopy){0};
+  }
+  for (int X = 0; X < MAX_PREFAB_FOOTPRINT; X++) {
+    for (int Z = 0; Z < MAX_PREFAB_FOOTPRINT; Z++) {
+      for (int Y = 0; Y < Heights[X][Z]; Y++) {
+        Out.CanopyColumnsAbove[Y]++;
+      }
     }
-    TallyLeaf(&Tally, Cell.BlockId);
-    Leaves++;
   }
-  if (Leaves == 0) {
-    return Out;
-  }
-
-  // Widest layer: the most leaves, the lowest on a tie.
-  int Wide = Low;
-  for (int Y = Low; Y <= High; Y++) {
-    Wide = (LayerLeaves[Y] > LayerLeaves[Wide]) ? Y : Wide;
-  }
-  int Kind = 0;
-  for (int Idx = 1; Idx < Tally.Count; Idx++) {
-    Kind = (Tally.Counts[Idx] > Tally.Counts[Kind]) ? Idx : Kind;
-  }
-  int Radius = 0;
-  while (Radius * Radius < RadiusSq) {
-    Radius++;
-  }
-  Out.CanopyBlock = Tally.Ids[Kind];
-  Out.CanopyMinY = (int16_t)(Low - AnchorY);
-  Out.CanopyMaxY = (int16_t)(High - AnchorY);
-  Out.CanopyWideY = (int16_t)(Wide - AnchorY);
+  Out.CanopyBlock = MostFrequent(&Leaves);
+  Out.TrunkBlock = MostFrequent(&Trunk);
   Out.CanopyRadius = (int16_t)Radius;
-  Out.CanopyRadiusSq = (int16_t)RadiusSq;
-  Out.CanopyColumns = (int16_t)Columns;
-  Out.CanopyLeafCount = (int16_t)Leaves;
   Out.HasCanopy = true;
   return Out;
+}
+
+// Fills Fresh->Crown from its cells; false when out of memory.
+static bool BuildCrown(Prefab *Fresh) {
+  if (!Fresh->Canopy.HasCanopy) {
+    return true;
+  }
+  int AnchorX = 0;
+  int AnchorY = 0;
+  int AnchorZ = 0;
+  PrefabAnchor(Fresh, &AnchorX, &AnchorY, &AnchorZ);
+  int ColumnOf[MAX_PREFAB_FOOTPRINT][MAX_PREFAB_FOOTPRINT];
+  memset(ColumnOf, -1, sizeof(ColumnOf));
+  size_t Capacity = (size_t)MAX_PREFAB_FOOTPRINT * MAX_PREFAB_FOOTPRINT;
+  PrefabCrownColumn *Crown =
+      (PrefabCrownColumn *)calloc(Capacity, sizeof(PrefabCrownColumn));
+  if (Crown == NULL) {
+    return false;
+  }
+  int Count = 0;
+  bool Cropped = false;
+  for (int Idx = 0; Idx < Fresh->CellCount; Idx++) {
+    PrefabCell Cell = Fresh->Cells[Idx];
+    bool Leaf = IsLeafBlock(Cell.BlockId);
+    if (!Leaf && !IsWoodBlock(Cell.BlockId)) {
+      continue;
+    }
+    int *Slot = &ColumnOf[Cell.X][Cell.Z];
+    if (*Slot < 0) {
+      *Slot = Count;
+      Crown[Count].Cell = Idx;
+      Count++;
+    }
+    for (int Odd = 0; Odd < 2; Odd++) {
+      int Above = (int)Cell.Y - AnchorY;
+      int Row = (Above + Odd) / 2;
+      if (Above < Odd) {
+        continue;
+      }
+      if (Row >= PREFAB_CROWN_ROWS) {
+        Cropped = true;
+        continue;
+      }
+      uint32_t *Rows = Leaf ? Crown[*Slot].Leaves : Crown[*Slot].Wood;
+      Rows[Odd] |= (uint32_t)1U << (unsigned)Row;
+    }
+  }
+  if (Cropped) {
+    LogWarn("PREFAB: '%s' is a tree over %d blocks tall, the LOD leaves its top out",
+            Fresh->Name, (PREFAB_CROWN_ROWS - 1) * 2);
+  }
+  if (Count == 0) {
+    free(Crown);
+    return true;
+  }
+  PrefabCrownColumn *Fitted =
+      (PrefabCrownColumn *)realloc(Crown, sizeof(PrefabCrownColumn) * (size_t)Count);
+  Fresh->Crown = (Fitted != NULL) ? Fitted : Crown;
+  Fresh->CrownCount = Count;
+  return true;
 }
 
 // Locate a registered prefab slot by name. Returns its index, or -1 if absent.
@@ -560,6 +617,14 @@ bool RegisterPrefabFile(const char *FilePath) {
   SafeStrncpy(Fresh->Name, NameItem->valuestring, MAX_PREFAB_NAME_SIZE);
   ParseWaterKeys(Json, FilePath, Fresh);
   Fresh->Canopy = MeasureCanopy(Fresh);
+  if (!BuildCrown(Fresh)) {
+    LogError("PREFAB: out of memory registering %s", FilePath);
+    free(Fresh);
+    free(Cells);
+    cJSON_Delete(Json);
+    free(FileContent);
+    return false;
+  }
 
   // Workers may be reading the registry: nothing writes to Fresh from here on.
   atomic_store_explicit(Slot, Fresh, memory_order_release);
@@ -691,6 +756,13 @@ void PrefabCellOffset(const Prefab *PrefabVal, int Index, int Orientation,
   OrientOffset(Orientation, (int)Cell.X - AnchorX, (int)Cell.Z - AnchorZ,
                OutDx, OutDz);
   *OutDy = (int)Cell.Y - AnchorY;
+}
+
+void PrefabCrownOffset(const Prefab *PrefabVal, int Index, int Orientation,
+                       int *OutDx, int *OutDz) {
+  int Dy = 0;
+  PrefabCellOffset(PrefabVal, PrefabVal->Crown[Index].Cell, Orientation, OutDx, &Dy,
+                   OutDz);
 }
 
 bool PrefabAnchorTakesWater(const Prefab *PrefabVal, int Surface,

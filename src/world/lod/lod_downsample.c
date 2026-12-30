@@ -1,6 +1,7 @@
 #include "world/lod/lod_downsample.h"
 
 #include "world/block_system.h"
+#include "world/lod/lod_canopy.h"
 
 #include <string.h>
 
@@ -27,6 +28,7 @@ typedef enum { TIER_AIR = 0, TIER_WATER, TIER_SOLID } LodTier;
 typedef struct {
   uint8_t ById[BLOCK_REGISTRY_SIZE];
   uint8_t TierById[BLOCK_REGISTRY_SIZE];
+  bool FoliageById[BLOCK_REGISTRY_SIZE];
   uint8_t Unregistered;
   uint8_t UnregisteredTier;
 } LodClassTable;
@@ -58,6 +60,11 @@ static uint8_t TierOfBlock(BlockID Id) {
   return Table->UnregisteredTier;
 }
 
+static bool IsFoliage(LodVoxel Voxel) {
+  BlockID Id = LodVoxelBlock(Voxel);
+  return Id < BLOCK_REGISTRY_SIZE && GetClassTable()->FoliageById[Id];
+}
+
 static LodClass ClassifyDef(const BlockType *Def) {
   if (Def->IsSubmerged) {
     return ClassifyDef(GetBlockDef(Def->FluidId));
@@ -75,6 +82,9 @@ void LodDownsampleInit(void) {
   LodClassTable *Table = GetClassTable();
   for (int Id = 0; Id < BLOCK_REGISTRY_SIZE; Id++) {
     Table->ById[Id] = (uint8_t)ClassifyDef(GetBlockDef(Id));
+  }
+  for (int Id = 0; Id < BLOCK_REGISTRY_SIZE; Id++) {
+    Table->FoliageById[Id] = Id != BLOCK_ID_AIR && BlockIsFoliage(GetBlockDef(Id));
   }
   // Air is decided by id, never by its definition.
   Table->ById[BLOCK_ID_AIR] = (uint8_t)LOD_CLASS_AIR;
@@ -315,6 +325,100 @@ void LodDownsampleVoxels(const LodVoxel In[LOD_SECTION_VOLUME], LodPatch8 *Out) 
             ReduceGroup(In, Tiers, X * 2, Y * 2, Z * 2);
       }
     }
+  }
+}
+
+// The group at patch voxel (X, Y, Z) reduced over only its foliage, or only
+// over everything else, as if the other members were air.
+static LodVoxel ReduceKind(const LodVoxel *In, uint8_t *Tiers, int X, int Y, int Z,
+                           bool Foliage) {
+  int Members[GROUP_MEMBERS];
+  uint8_t Saved[GROUP_MEMBERS];
+  GroupMembers(X * 2, Y * 2, Z * 2, Members);
+  for (int M = 0; M < GROUP_MEMBERS; M++) {
+    Saved[M] = Tiers[Members[M]];
+    if (IsFoliage(In[Members[M]]) != Foliage) {
+      Tiers[Members[M]] = (uint8_t)TIER_AIR;
+    }
+  }
+  LodVoxel Value = ReduceGroup(In, Tiers, X * 2, Y * 2, Z * 2);
+  for (int M = 0; M < GROUP_MEMBERS; M++) {
+    Tiers[Members[M]] = Saved[M];
+  }
+  return Value;
+}
+
+// Whether no patch voxel around Idx ranks above it, the later one on a tie.
+static bool IsCrownPeak(const uint8_t Rank[LOD_PATCH_VOLUME], int X, int Y, int Z) {
+  int Idx = LodPatchIndex(X, Y, Z);
+  for (int Nx = (X > 0) ? X - 1 : 0; Nx <= X + 1 && Nx < LOD_PATCH_SIZE; Nx++) {
+    for (int Ny = (Y > 0) ? Y - 1 : 0; Ny <= Y + 1 && Ny < LOD_PATCH_SIZE; Ny++) {
+      for (int Nz = (Z > 0) ? Z - 1 : 0; Nz <= Z + 1 && Nz < LOD_PATCH_SIZE; Nz++) {
+        int Other = LodPatchIndex(Nx, Ny, Nz);
+        if (Rank[Other] > Rank[Idx] || (Rank[Other] == Rank[Idx] && Other > Idx)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+// The rule of lod_canopy.h over a patch the plain rule filled. Leaves counts
+// the foliage members of every group, Others its other solid ones.
+static void ThinCrowns(const LodVoxel *In, uint8_t *Tiers, int MinMembers,
+                       const uint8_t Leaves[LOD_PATCH_VOLUME],
+                       const uint8_t Others[LOD_PATCH_VOLUME], LodPatch8 *Out) {
+  uint8_t Rank[LOD_PATCH_VOLUME];
+  for (int Idx = 0; Idx < LOD_PATCH_VOLUME; Idx++) {
+    bool Held = Leaves[Idx] > 0U && IsFoliage(Out->Voxels[Idx]) &&
+                (Others[Idx] > 0U || Leaves[Idx] >= MinMembers);
+    Rank[Idx] = Held ? (uint8_t)(GROUP_MEMBERS + 1) : Leaves[Idx];
+  }
+  for (int X = 0; X < LOD_PATCH_SIZE; X++) {
+    for (int Y = 0; Y < LOD_PATCH_SIZE; Y++) {
+      for (int Z = 0; Z < LOD_PATCH_SIZE; Z++) {
+        int Idx = LodPatchIndex(X, Y, Z);
+        if (Rank[Idx] == 0U || Rank[Idx] > GROUP_MEMBERS) {
+          continue;
+        }
+        if (IsCrownPeak(Rank, X, Y, Z)) {
+          Out->Voxels[Idx] = ReduceKind(In, Tiers, X, Y, Z, true);
+        } else if (Others[Idx] == 0U) {
+          Out->Voxels[Idx] = ReduceKind(In, Tiers, X, Y, Z, false);
+        }
+      }
+    }
+  }
+}
+
+void LodDownsampleSection(const LodVoxel In[LOD_SECTION_VOLUME], int Level,
+                          LodPatch8 *Out) {
+  LodDownsampleVoxels(In, Out);
+  if (!LodCanopyThinned(Level)) {
+    return;
+  }
+  uint8_t Tiers[LOD_SECTION_VOLUME];
+  uint8_t Leaves[LOD_PATCH_VOLUME] = {0};
+  uint8_t Others[LOD_PATCH_VOLUME] = {0};
+  bool Any = false;
+  for (int X = 0; X < LOD_SECTION_SIZE; X++) {
+    for (int Y = 0; Y < LOD_SECTION_SIZE; Y++) {
+      for (int Z = 0; Z < LOD_SECTION_SIZE; Z++) {
+        int Idx = LodVoxelIndex(X, Y, Z);
+        int Group = LodPatchIndex(X / 2, Y / 2, Z / 2);
+        Tiers[Idx] = TierOfBlock(LodVoxelBlock(In[Idx]));
+        if (IsFoliage(In[Idx])) {
+          Leaves[Group]++;
+          Any = true;
+        } else if (Tiers[Idx] == TIER_SOLID) {
+          Others[Group]++;
+        }
+      }
+    }
+  }
+  if (Any) {
+    ThinCrowns(In, Tiers, LodCanopyMinMembers(Level), Leaves, Others, Out);
   }
 }
 

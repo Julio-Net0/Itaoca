@@ -87,7 +87,7 @@ enum {
 // Combined hash of levels 1-3 of the synthetic 2x2x2 chunk block. Changes only
 // when the downsampling rule, the storage hash or the block ids change; update
 // it deliberately in the same change.
-#define LOD_EXPECTED_SYNTHETIC_HASH 0x0F1DE3A7DB583680ULL
+#define LOD_EXPECTED_SYNTHETIC_HASH 0xEA7849872E370605ULL
 
 #define LCG_MULTIPLIER 6364136223846793005ULL
 #define LCG_INCREMENT 1442695040888963407ULL

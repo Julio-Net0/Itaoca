@@ -37,7 +37,9 @@ enum {
   //    regions holding bare synthetic horizons are stale.
   // 6: voxels carry real sky light (the 4-bit field was always 15), from the
   //    sky light engine and from synthetic generation alike.
-  LOD_CACHE_FORMAT_VERSION = 6,
+  // 7: levels 2 and 3 thin tree crowns (lod_canopy.h) and synthetic trees take
+  //    their prefabs' own shape, trunk included.
+  LOD_CACHE_FORMAT_VERSION = 7,
   LOD_CACHE_REGION_SHIFT = 3,
   LOD_CACHE_REGION_COLUMNS = 1 << LOD_CACHE_REGION_SHIFT,
   // Sections one column may hold: the world's height range spans 36 level-1

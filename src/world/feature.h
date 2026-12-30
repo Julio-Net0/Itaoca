@@ -69,6 +69,11 @@ const Prefab *FeatureRollStructure(int WorldX, int WorldZ,
                                    const BiomeType *Biome,
                                    const FeatureGround *Ground, uint64_t Seed);
 
+// The orientation code the pass stamps Structure with at anchor column
+// (WorldX, WorldZ).
+int FeatureOrientation(const Prefab *Structure, int WorldX, int WorldZ,
+                       uint64_t Seed);
+
 struct ColumnCache;
 void PlaceChunkFeatures(Chunk *ChunkVal, struct ColumnCache *Cache,
                         bool AllowSkip);

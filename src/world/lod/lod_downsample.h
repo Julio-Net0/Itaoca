@@ -23,7 +23,8 @@
 // Visibility classes. The rule ranks them in tiers: solid cubes (OPAQUE and
 // LEAVES) over WATER over AIR, and a group with any voxel of a higher tier is
 // represented by a voxel of that tier; inside the tier the distinct values
-// vote by the surface they expose (see lod_downsample.c). Cross-shaped plants
+// vote by the surface they expose (see lod_downsample.c). Foliage alone in its
+// group has to fill enough of it on levels 2 and 3 (see lod_canopy.h). Cross-shaped plants
 // fall to AIR, since a 2^L block cube of flowers would only add noise.
 typedef enum {
   LOD_CLASS_AIR = 0,
@@ -74,5 +75,10 @@ void LodPatchFill(LodPatch8 *Out, LodVoxel Value);
 
 // The rule itself, on canonical voxels indexed like a section.
 void LodDownsampleVoxels(const LodVoxel In[LOD_SECTION_VOLUME], LodPatch8 *Out);
+
+// A section of level Level - 1 into its patch of level Level: the rule, with
+// crowns thinned on the levels LodCanopyThinned names (lod_canopy.h).
+void LodDownsampleSection(const LodVoxel In[LOD_SECTION_VOLUME], int Level,
+                          LodPatch8 *Out);
 
 #endif

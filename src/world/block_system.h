@@ -96,6 +96,13 @@ typedef struct {
   char DisplayName[MAX_BLOCK_NAME_SIZE];
 } BlockType;
 
+// Leaves: see-through solid cubes without ambient occlusion of their own,
+// which sets them apart from glass, ice and roots.
+static inline bool BlockIsFoliage(const BlockType *Def) {
+  return Def->RenderType == BLOCK_RENDER_CUBE && Def->IsTransparent && Def->IsSolid &&
+         !Def->AmbientOcclusion;
+}
+
 BlockType *GetBlockRegistry(void);
 
 void InitBlockRegistry(void);

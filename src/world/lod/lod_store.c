@@ -1106,10 +1106,10 @@ bool LodStoreFlushSome(LodStore *Store, int MaxEntries) {
     if (Child->Mode == LOD_STORAGE_UNIFORM) {
       FillUniformPatch(Child, &Scratch->Patch);
     } else if (Dense != NULL) {
-      LodDownsampleVoxels(Dense, &Scratch->Patch);
+      LodDownsampleSection(Dense, Key.Level + 1, &Scratch->Patch);
     } else {
       LodSectionDecode(Child, Scratch->Voxels);
-      LodDownsampleVoxels(Scratch->Voxels, &Scratch->Patch);
+      LodDownsampleSection(Scratch->Voxels, Key.Level + 1, &Scratch->Patch);
     }
     // A parent cell built from synthetic child cells only is synthetic, and
     // so gives way to real data already there.

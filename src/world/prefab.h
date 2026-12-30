@@ -33,28 +33,37 @@ typedef struct {
   BlockID WetBlockId;
 } PrefabCell;
 
-// Leaf envelope of a prefab, measured once at load time so far-away terrain can
-// stand in a tree for its canopy without walking its cells. Leaves are the
-// see-through solid cubes. Heights are relative to the stamp anchor's cell,
-// distances to the anchor column; all fields are 0 unless HasCanopy.
-//
-// The canopy is drawn as a stack of discs: CanopyRadiusSq (the largest squared
-// column distance of any leaf) on the CanopyWideY layer, the one with the most
-// leaves, narrowing linearly toward CanopyMinY and CanopyMaxY.
+// What far-away terrain needs to know of a prefab's leaves, measured once at
+// load time. Heights are relative to the stamp anchor's cell, distances to the
+// anchor column; all fields are 0 unless HasCanopy.
+enum { PREFAB_CANOPY_HEIGHTS = 32 };
+
 typedef struct {
-  // Most frequent leaf block.
+  // Most frequent leaf block, and the most frequent block of the trunk.
   BlockID CanopyBlock;
-  int16_t CanopyMinY;
-  int16_t CanopyMaxY;
-  int16_t CanopyWideY;
-  // Farthest leaf column, rounded up: the reach of the canopy around the anchor.
+  BlockID TrunkBlock;
+  // Farthest column of the tree along either axis: its reach around the anchor.
   int16_t CanopyRadius;
-  int16_t CanopyRadiusSq;
-  // Distinct leaf columns: the ground area the canopy shades.
-  int16_t CanopyColumns;
+  // Block columns with a leaf at height N or above: the ground the crown shades
+  // where terrain hides what is below.
+  int16_t CanopyColumnsAbove[PREFAB_CANOPY_HEIGHTS];
   int16_t CanopyLeafCount;
   bool HasCanopy;
 } PrefabCanopy;
+
+// One block column of a tree as level-1 LOD voxels (two blocks high), any
+// block in one filling it: bit N is N voxels above the one holding the anchor's
+// cell. Index 0 is for an anchor cell on an even block row, 1 for an odd one.
+// Voxels the ground under the anchor reaches into are left out: they stay
+// ground. So are the blocks above the last row, which registering warns about.
+enum { PREFAB_CROWN_ROWS = 32 };
+
+typedef struct {
+  uint32_t Leaves[2];
+  uint32_t Wood[2];
+  // A cell of the column, for PrefabCellOffset.
+  int Cell;
+} PrefabCrownColumn;
 
 // Compiled, renderer-free prefab: dimensions plus a flat heap array of occupied
 // cells. No palette strings or cJSON nodes are retained after load.
@@ -93,6 +102,9 @@ typedef struct Prefab {
   // Deepest root leg (PrefabCell RootDepth); 0 without "rootBlocks".
   int RootDepth;
   PrefabCanopy Canopy;
+  // The block columns of a prefab with a canopy; NULL without one.
+  PrefabCrownColumn *Crown;
+  int CrownCount;
 } Prefab;
 
 // Empties the registry and frees every prefab, replaced ones included: only
@@ -144,6 +156,10 @@ void StampPrefabIntoChunk(struct Chunk *ChunkVal, const Prefab *PrefabVal,
 // Orientation (as StampPrefabIntoChunk places it).
 void PrefabCellOffset(const Prefab *PrefabVal, int Index, int Orientation,
                       int *OutDx, int *OutDy, int *OutDz);
+
+// The same for column Index of its Crown, without the height.
+void PrefabCrownOffset(const Prefab *PrefabVal, int Index, int Orientation,
+                       int *OutDx, int *OutDz);
 
 // Whether a prefab may be anchored on ground whose top is Surface under a
 // column whose water level is WaterLevel.

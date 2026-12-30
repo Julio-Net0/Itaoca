@@ -106,6 +106,7 @@ set(ITAOCA_SIM_SOURCES
   src/world/column_bounds.c
   src/world/lod/lod_section.c
   src/world/lod/lod_downsample.c
+  src/world/lod/lod_canopy.c
   src/world/lod/lod_store.c
   src/world/lod/lod_ingest.c
   src/world/lod/lod_gen.c
