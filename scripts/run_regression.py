@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Automated end-to-end regression suite runner for Itaoca."""
+"""Automated end-to-end regression suite runner for Itaoca.
+
+    python scripts/run_regression.py --hidden
+    python scripts/run_regression.py --golden G --render-distance 8 --gl-max 3.3 --only translucent --hidden
+
+--only and --skip (both repeatable) select the scripted scenarios; the
+headless server and, without --skip-server, the server self-tests run either way.
+With --gl-max 3.3 there is no LOD: lod_edge is left out and the verifiers skip
+the checks that need LOD sections.
+"""
 
 from __future__ import annotations
 
@@ -869,10 +878,16 @@ def verify_lod_edge(out_dir: Path, _run_log: str, _render_distance: int) -> None
     )
 
 
+# False under --gl-max 3.3, where the engine has no LOD to check.
+lod_available = True
+
+
 def assert_lod_tint_reuse(out_dir: Path, scenario: str) -> None:
     """The lod_check.json a scenario's lod_mesh_check wrote. The statement
     already fails the run on a mismatch; this also makes sure the check had
     level-1 sections to compare, so it never passes empty."""
+    if not lod_available:
+        return
     lod_check = load_json(out_dir / "lod_check.json")
     require(
         lod_check["tintReuseSections"] > 0,
@@ -2312,6 +2327,14 @@ def main() -> int:
         ),
     )
     parser.add_argument(
+        "--only",
+        action="append",
+        choices=[scenario[0] for scenario in SCENARIOS],
+        default=[],
+        metavar="SCENARIO",
+        help="Scripted scenario to run, leaving out all others; may be given more than once.",
+    )
+    parser.add_argument(
         "--skip-server",
         action="store_true",
         help=(
@@ -2370,6 +2393,14 @@ def main() -> int:
     skipped_scenarios = dict.fromkeys(args.skip, "--skip")
     if args.golden is not None or args.golden_capture is not None:
         skipped_scenarios.setdefault("lod_edge", "no synthetic LOD in golden runs")
+    if args.gl_max == "3.3":
+        global lod_available
+        lod_available = False
+        skipped_scenarios.setdefault("lod_edge", "no LOD at OpenGL 3.3")
+    if args.only:
+        for scenario in SCENARIOS:
+            if scenario[0] not in args.only:
+                skipped_scenarios.setdefault(scenario[0], "not in --only")
     print(f"Running regression suite with binary: {binary}")
     print(
         f"Render distance {render_distance} "

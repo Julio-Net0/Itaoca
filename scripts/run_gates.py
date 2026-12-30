@@ -20,10 +20,12 @@ assets/ (--new defaults to build). The steps:
 2. clang-tidy on the changed C files, alongside step 1, one process per file:
    the .c files changed against HEAD (or --since, or --files), plus the .c files
    that include a changed header. Any warning fails.
-3. One idle machine wait, then the golden suite at R8 and at R16 against
-   --golden and the plain suite at R16, one after another with nothing else of
-   this command running. When step 1 ran, the suites get --skip-server, so
-   they do not repeat its self-tests.
+3. One idle machine wait, then the golden suite at R8 (golden8) and at R16
+   (golden16) against --golden, the R8 goldens at OpenGL 3.3 (golden33) and the
+   plain suite at R16 (suite16), one after another with nothing else of this
+   command running. When step 1 ran, the suites get --skip-server, so they do
+   not repeat its self-tests; golden33 always does. golden33 covers the paths
+   without LOD, with the scenarios of GOLDEN33_SCENARIOS only.
 
 Every step runs and is reported even after a failure, so one run gives the whole
 picture; --fail-fast skips step 3 after a failure in steps 1 and 2 and the rest
@@ -137,7 +139,12 @@ DROPPED_LINES: tuple[str, ...] = (
 FAIL_LINE = re.compile(r"\b[A-Z_]+_TEST: FAIL\b.*")
 
 TIDY_TARGET = "--extra-arg=--target=x86_64-w64-mingw32"
-STEPS = ("selftests", "tidy", "golden8", "golden16", "suite16")
+STEPS = ("selftests", "tidy", "golden8", "golden16", "golden33", "suite16")
+# Scenarios whose checks pass at --gl-max 3.3 and whose images equal the R8
+# goldens, which are captured at 4.3. Left out: lod_edge needs LOD,
+# spawn_overview and loaded show it, and interact, inventory and deep differ
+# from those goldens by rounding, 1 of 255 in scattered pixels.
+GOLDEN33_SCENARIOS = ("smoke", "worldgen", "translucent", "occlusion")
 
 
 @dataclass
@@ -351,13 +358,14 @@ def run_tidy(name: str, build: Path, log_dir: Path) -> Row:
 
 
 def run_suite(step: str, binary: Path, render_distance: int, golden: Path | None, hidden: bool,
-              work: Path, skip_server: bool) -> Row:
+              work: Path, skip_server: bool, extra: tuple[str, ...] = ()) -> Row:
     log = work / f"{step}.log"
     cmd = [sys.executable, str(SCRIPTS / "run_regression.py"), "--binary", str(binary),
            "--render-distance", str(render_distance), "--out-root", str(work / step)]
     cmd += ["--golden", str(golden)] if golden is not None else []
     cmd += ["--hidden"] if hidden else []
     cmd += ["--skip-server"] if skip_server else []
+    cmd += extra
     start = time.monotonic()
     done = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, errors="replace", check=False)
     output = (done.stdout or "") + (done.stderr or "")
@@ -421,7 +429,7 @@ def parse_args() -> argparse.Namespace:
     unknown = [s for s in args.steps if s not in STEPS]
     if unknown or not args.steps:
         parser.error(f"--steps must be among {', '.join(STEPS)}")
-    if {"golden8", "golden16"} & set(args.steps) and args.golden is None:
+    if {"golden8", "golden16", "golden33"} & set(args.steps) and args.golden is None:
         parser.error("--golden is required for the golden steps")
     return args
 
@@ -492,23 +500,25 @@ def main() -> int:
     print(f"Self-tests and tidy done in {time.monotonic() - total_start:.1f} s", flush=True)
 
     # Step 3, alone and in series.
-    suites = [(s, r, g) for s, r, g in (("golden8", 8, args.golden), ("golden16", 16, args.golden),
-                                         ("suite16", 16, None)) if s in args.steps]
+    gl33 = ("--gl-max", "3.3", *(a for name in GOLDEN33_SCENARIOS for a in ("--only", name)))
+    suites = [(s, r, g, e) for s, r, g, e in (("golden8", 8, args.golden, ()), ("golden16", 16, args.golden, ()),
+                                               ("golden33", 8, args.golden, gl33), ("suite16", 16, None, ()))
+              if s in args.steps]
     failed = any(row.status == "FAIL" for row in rows)
     if suites and not (args.fail_fast and failed):
         if not args.no_idle_wait:
             wait_idle(args.busy_process)
-        for step, render_distance, golden in suites:
+        for step, render_distance, golden, extra in suites:
             if args.fail_fast and failed:
                 rows.append(Row(step, "SKIPPED", None, "--fail-fast after a failure"))
                 continue
             print(f"Running {step}", flush=True)
             row = run_suite(step, binary(args.new, "Itaoca"), render_distance, golden, args.hidden, work,
-                            self_tested)
+                            self_tested or step == "golden33", extra)
             failed = failed or row.status == "FAIL"
             rows.append(row)
     else:
-        rows += [Row(step, "SKIPPED", None, "--fail-fast after a failure") for step, _, _ in suites]
+        rows += [Row(step, "SKIPPED", None, "--fail-fast after a failure") for step, _, _, _ in suites]
 
     print_summary(rows, work, args.steps, time.monotonic() - total_start)
     return 1 if any(row.status == "FAIL" for row in rows) else 0
