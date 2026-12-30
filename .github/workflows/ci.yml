@@ -263,6 +263,27 @@ jobs:
           chmod +x dist/Itaoca-linux-x86_64/Itaoca
           chmod +x dist/Itaoca-linux-x86_64/ItaocaServer
 
+      # The server catches SIGTERM to stop cleanly, so a test that hangs needs the
+      # SIGKILL of -k. The seed is the regression one; the known failures of the
+      # local gates are at other seeds.
+      - name: Run server self-tests
+        run: |
+          cd dist/Itaoca-linux-x86_64
+          failed=0
+          for name in persistence prefab light noise protocol load-volumes lod worldgen; do
+            args=(--read-only)
+            case $name in lod|worldgen) args+=(--seed 16412814131703521744) ;; esac
+            echo "test-$name"
+            code=0
+            timeout -k 10 180 ./ItaocaServer "--test-$name" "${args[@]}" > "../test-$name.log" 2>&1 || code=$?
+            if [ "$code" -ne 0 ] || ! grep -q '_TEST: PASS' "../test-$name.log"; then
+              echo "::error::test-$name failed with exit code $code"
+              tail -n 60 "../test-$name.log"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
       # Once on the render tier the driver selects (multi-draw indirect on
       # llvmpipe), and once capped at tier 1, so the baseline multi-draw path
       # that drivers without draw indirect use is exercised too. lod_edge waits
