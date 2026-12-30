@@ -1235,6 +1235,13 @@ void LodStoreMarkSaved(LodStore *Store, int Level, int X, int Y, int Z) {
   }
 }
 
+void LodStoreMarkUnsaved(LodStore *Store, int Level, int X, int Y, int Z) {
+  int Found = FindSlot(Store, Level, X, Y, Z);
+  if (Found >= 0) {
+    Store->Slots[Found].Section->Unsaved = true;
+  }
+}
+
 void LodStoreSetEvictHook(LodStore *Store, LodEvictHook Hook, void *User) {
   Store->EvictHook = Hook;
   Store->EvictUser = User;

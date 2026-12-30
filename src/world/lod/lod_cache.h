@@ -41,7 +41,8 @@ enum {
   LOD_CACHE_REGION_SHIFT = 3,
   LOD_CACHE_REGION_COLUMNS = 1 << LOD_CACHE_REGION_SHIFT,
   // Sections one column may hold: the world's height range spans 36 level-1
-  // sections.
+  // sections. Flying far above or below it adds sections of air, which are
+  // left out from the top down where a column holds more.
   LOD_CACHE_MAX_COLUMN_SECTIONS = 48,
   LOD_CACHE_PATH_CAPACITY = 512
 };
@@ -90,6 +91,8 @@ typedef struct {
   int Y;
   int Z;
   const LodSection *Section;
+  // Set by LodCacheWrite: whether the section is on disk now.
+  bool Saved;
 } LodCacheItem;
 
 // Saves Items (each key once), replacing the cached copy of each, region by
@@ -97,6 +100,10 @@ typedef struct {
 // never leaves part of a call's column. False when not writable or any region
 // failed.
 bool LodCacheWrite(LodCache *Cache, LodCacheItem *Items, int Count);
+
+// A section that should have been written is given up. Until a later write
+// holds it, its column is not marked generated, so it is generated again.
+void LodCacheMarkLost(LodCache *Cache, int Level, int X, int Y, int Z);
 
 typedef struct {
   bool Writable;
@@ -116,6 +123,7 @@ typedef struct {
   uint64_t RecordBytesWritten;
   uint64_t MemoryBytesWritten;
   uint64_t RegionWrites;
+  uint64_t RegionWriteFailures;
   uint64_t FileBytesWritten;
   uint64_t WriteMicros;
   uint64_t UniformSections;

@@ -281,6 +281,8 @@ void LodStoreMarkGenerated(LodStore *Store, int Level, int X, int Y, int Z);
 // Clears the Unsaved flag of the resident section, once the disk cache holds
 // a copy of it as it is now.
 void LodStoreMarkSaved(LodStore *Store, int Level, int X, int Y, int Z);
+// Sets it again: the save of the resident section failed.
+void LodStoreMarkUnsaved(LodStore *Store, int Level, int X, int Y, int Z);
 
 // Sets the hook called for unsaved sections on eviction; NULL clears it.
 void LodStoreSetEvictHook(LodStore *Store, LodEvictHook Hook, void *User);

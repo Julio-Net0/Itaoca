@@ -5,14 +5,24 @@
 #include "platform/os_file.h"
 #include "platform/os_time.h"
 #include "world/chunk.h"
+#include "world/chunk_worker.h"
 #include "world/lod/lod_cache.h"
 #include "world/lod/lod_downsample.h"
+#include "world/lod/lod_ingest.h"
+#include "world/lod/lod_persist.h"
 #include "world/lod/lod_store.h"
 
 #include <dirent.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <share.h>
+#else
+#include <sys/stat.h>
+#endif
 
 typedef enum {
   CASE_UNIFORM = 0,
@@ -43,6 +53,32 @@ enum {
   SPREAD_COLUMNS = 4,
   CORRUPT_OFFSET = 200,
   CHECK_TEXT_CHARS = 160,
+  MARK_SECTIONS = 4,
+  // Level-1 sections of the failed-save column, and a chunk far enough from the
+  // origin to put them out of range.
+  SAVE_SECTIONS = 3,
+  SAVE_RENDER_DISTANCE = 4,
+  FAR_CHUNK = 4096,
+  // More sections than can be parked.
+  FLOOD_RENDER_DISTANCE = 64,
+  FLOOD_HEIGHT = 40,
+  FLOOD_SIDE = 15,
+  PARKED_MOST = 8192,
+  POLL_MS = 5,
+  // Columns filling a save job (1024 sections) up to 960, then one taller than
+  // a read returns, by sections of air.
+  FULL_COLUMNS = 24,
+  FULL_HEIGHT = 40,
+  TALL_COLUMN = 5,
+  TALL_SOLID = 40,
+  TALL_AIR = 30,
+  // A region of over 16 MB: columns of raw 16 KB sections.
+  LARGE_COLUMNS = 24,
+  LARGE_HEIGHT = 46,
+  // A column of that region outside them, on both axes.
+  LARGE_SPARE = 7,
+  // Shorter than the time a write keeps trying to replace the file.
+  BLOCK_MS = 15,
   PRECEDENCE_LEVEL = 1,
   PRECEDENCE_CHUNKS = 4,
   BLOCK_STONE_ID = 3,
@@ -52,6 +88,7 @@ enum {
   MICROS_PER_SECOND = 1000000
 };
 
+#define SAVE_TIMEOUT_SECONDS 20.0
 #define SCRATCH_DIR "lod_cache_selftest.tmp"
 #define TEST_SEED 0x1234ABCD5678EF01ULL
 #define TEST_BLOCKS 0x0F1E2D3C4B5A6978ULL
@@ -498,6 +535,359 @@ static bool TestCorruption(LodVoxel *Grid, LodCacheEntry *Read) {
   return Passed;
 }
 
+// --- generated mark ---------------------------------------------------------
+
+// Writes sections Low to High - 1 of level-1 column (X, 0), as generated.
+static bool WriteGenerated(LodCache *Cache, LodVoxel *Grid, int X, int Low, int High) {
+  LodSection Section;
+  bool Passed = BuildCase(1, Grid, &Section);
+  Section.GeneratedColumn = true;
+  LodCacheItem Items[MARK_SECTIONS];
+  int Count = 0;
+  for (int Y = Low; Y < High && Count < MARK_SECTIONS; Y++) {
+    Items[Count++] =
+        (LodCacheItem){.Level = 1, .X = X, .Y = Y, .Z = 0, .Section = &Section};
+  }
+  Passed = Passed && LodCacheWrite(Cache, Items, Count);
+  LodSectionFree(&Section);
+  return Passed;
+}
+
+// Whether level-1 column (X, 0) reads as Count sections, marked generated or not.
+static bool ColumnIs(LodCache *Cache, LodCacheEntry *Read, int X, int Count,
+                     bool Generated) {
+  bool Marked = false;
+  int Found = LodCacheReadColumn(Cache, 1, X, 0, Read, LOD_CACHE_MAX_COLUMN_SECTIONS,
+                                 &Marked);
+  FreeRead(Read, (Found > 0) ? Found : 0);
+  return Found == Count && Marked == Generated;
+}
+
+static bool TestGeneratedMark(LodVoxel *Grid, LodCacheEntry *Read) {
+  char Dir[LOD_CACHE_PATH_CAPACITY];
+  char Path[LOD_CACHE_PATH_CAPACITY];
+  snprintf(Dir, sizeof(Dir), "%s/mark", SCRATCH_DIR);
+  snprintf(Path, sizeof(Path), "%s/l1.0.0.lod", Dir);
+  LodCache *Cache = OpenDefault(Dir, true);
+  bool Passed = Check(Cache != NULL && WriteGenerated(Cache, Grid, 0, 0, MARK_SECTIONS) &&
+                          ColumnIs(Cache, Read, 0, MARK_SECTIONS, true),
+                      "generated column written");
+  int Size = 0;
+  unsigned char *Good = Passed ? ReadBinaryFile(Path, &Size) : NULL;
+  Passed = Passed && Check(Good != NULL && Size > CORRUPT_OFFSET, "marked region read");
+  // The last record of the file: the column's highest section.
+  if (Passed) {
+    Good[Size - 1] ^= (unsigned char)FLIP_MASK;
+  }
+  Passed = Passed &&
+           Check(RewriteFile(Path, Good, Size) && WriteGenerated(Cache, Grid, 1, 0, 1) &&
+                     ColumnIs(Cache, Read, 0, MARK_SECTIONS - 1, false) &&
+                     ColumnIs(Cache, Read, 1, 1, true),
+                 "a dropped record takes its column's generated mark, and no other") &&
+           Check(WriteGenerated(Cache, Grid, 0, 0, 1) &&
+                     ColumnIs(Cache, Read, 0, MARK_SECTIONS - 1, false),
+                 "a partial write does not mark a column missing a record") &&
+           Check(WriteGenerated(Cache, Grid, 0, MARK_SECTIONS - 1, MARK_SECTIONS) &&
+                     ColumnIs(Cache, Read, 0, MARK_SECTIONS, true),
+                 "the missing record written again marks the column") &&
+           Check(RewriteFile(Path, Good, Size) &&
+                     WriteGenerated(Cache, Grid, 0, MARK_SECTIONS - 1, MARK_SECTIONS) &&
+                     ColumnIs(Cache, Read, 0, MARK_SECTIONS, true),
+                 "a bad record replaced by the same write keeps the mark") &&
+           Check(RewriteFile(Path, Good, 1) && WriteGenerated(Cache, Grid, 0, 0, 1) &&
+                     ColumnIs(Cache, Read, 0, 1, false),
+                 "a region rewritten from scratch marks no partial column");
+  free(Good);
+  LodCacheClose(Cache);
+  if (Passed) {
+    LogInfo("LOD_TEST: ok a column missing a record is never marked generated");
+  }
+  return Passed;
+}
+
+// --- unreadable regions -----------------------------------------------------
+
+typedef struct {
+  const char *Path;
+  atomic_bool Blocked;
+} ReadBlock;
+
+// Keeps the file from being opened for a moment, as a virus scanner would.
+static void *BlockReads(void *User) {
+  ReadBlock *Block = (ReadBlock *)User;
+#ifdef _WIN32
+  FILE *File = _fsopen(Block->Path, "rb", _SH_DENYRW);
+#else
+  (void)chmod(Block->Path, 0);
+#endif
+  atomic_store(&Block->Blocked, true);
+  OsSleepMillis(BLOCK_MS);
+#ifdef _WIN32
+  if (File != NULL) {
+    fclose(File);
+  }
+#else
+  (void)chmod(Block->Path, S_IRUSR | S_IWUSR);
+#endif
+  return NULL;
+}
+
+static bool TestUnreadableRegion(LodVoxel *Grid, LodCacheEntry *Read) {
+  char Dir[LOD_CACHE_PATH_CAPACITY];
+  char Path[LOD_CACHE_PATH_CAPACITY];
+  snprintf(Dir, sizeof(Dir), "%s/unreadable", SCRATCH_DIR);
+  snprintf(Path, sizeof(Path), "%s/l1.0.0.lod", Dir);
+  LodCache *Cache = OpenDefault(Dir, true);
+  bool Passed = Check(Cache != NULL && WriteGenerated(Cache, Grid, 0, 0, MARK_SECTIONS),
+                      "region to block written");
+  ReadBlock Block = {.Path = Path};
+  atomic_init(&Block.Blocked, false);
+  pthread_t Thread;
+  bool Started = Passed && pthread_create(&Thread, NULL, BlockReads, &Block) == 0;
+  while (Started && !atomic_load(&Block.Blocked)) {
+    OsSleepMillis(1);
+  }
+  // It fails, or on a slow machine finds the file free again.
+  (void)(Started && WriteGenerated(Cache, Grid, 1, 0, 1));
+  if (Started) {
+    pthread_join(Thread, NULL);
+  }
+  Passed = Passed && Check(Started && ColumnIs(Cache, Read, 0, MARK_SECTIONS, true),
+                           "a region that cannot be opened keeps its columns") &&
+           Check(WriteGenerated(Cache, Grid, 1, 0, 1) && ColumnIs(Cache, Read, 1, 1, true),
+                 "the region is written once it opens again");
+
+  LodSection Section;
+  LodSectionInit(&Section);
+  Passed = Passed && Check(BuildCase(CASE_DENSE_NOISE, Grid, &Section), "large section");
+  LodCacheItem *Items =
+      (LodCacheItem *)malloc(sizeof(LodCacheItem) * LARGE_COLUMNS * LARGE_HEIGHT);
+  Passed = Passed && Check(Items != NULL, "large region items");
+  int Count = 0;
+  for (int Column = 0; Passed && Column < LARGE_COLUMNS; Column++) {
+    for (int Y = 0; Y < LARGE_HEIGHT; Y++) {
+      Items[Count++] = (LodCacheItem){.Level = 2,
+                                      .X = Column / LOD_CACHE_REGION_COLUMNS,
+                                      .Y = Y,
+                                      .Z = Column % LOD_CACHE_REGION_COLUMNS,
+                                      .Section = &Section};
+    }
+  }
+  Passed = Passed && Check(LodCacheWrite(Cache, Items, Count) && WriteOne(Cache, Grid, 2, LARGE_SPARE, LARGE_SPARE) &&
+                               ReadCount(Cache, Read, 2, 0, 0) == LARGE_HEIGHT,
+                           "a region over 16 MB keeps its columns");
+  free(Items);
+  LodSectionFree(&Section);
+  LodCacheClose(Cache);
+  if (Passed) {
+    LogInfo("LOD_TEST: ok a region that cannot be read is not replaced");
+  }
+  return Passed;
+}
+
+// --- failed saves -----------------------------------------------------------
+
+static void RunSaveJob(int JobId) { LodPersistRunJob(JobId - LOD_PERSIST_JOB_BASE); }
+
+typedef enum { UNTIL_FAILURE, UNTIL_SAVED, UNTIL_PARKED } SaveGoal;
+
+// Runs idle frames until the goal; false on a timeout.
+static bool RunSaves(SaveGoal Goal, uint64_t Failures) {
+  double End = OsGetTimeSeconds() + SAVE_TIMEOUT_SECONDS;
+  while (OsGetTimeSeconds() < End) {
+    LodPersistUpdate(false, true);
+    LodPersistStats Stats;
+    LodPersistGetStats(&Stats);
+    bool Reached = LodPersistIdle();
+    if (Goal == UNTIL_FAILURE) {
+      Reached = Reached && Stats.Cache.RegionWriteFailures > Failures;
+    } else if (Goal == UNTIL_SAVED) {
+      Reached = Reached && Stats.PendingSections == 0;
+    }
+    if (Reached) {
+      return true;
+    }
+    OsSleepMillis(POLL_MS);
+  }
+  return false;
+}
+
+// Fills level-1 column (X, Z) from height 0 with Count generated sections.
+static bool FillColumn(LodVoxel *Grid, int Case, int X, int Z, int Count) {
+  bool Passed = true;
+  for (int Y = 0; Passed && Y < Count; Y++) {
+    LodSection Section;
+    Passed = BuildCase(Case, Grid, &Section) &&
+             LodIngestWriteSynthetic(1, X, Y, Z, &Section, ~(uint64_t)0U) ==
+                 LOD_WRITE_APPLIED;
+    LodSectionFree(&Section);
+    LodIngestMarkGenerated(1, X, Y, Z);
+  }
+  return Passed;
+}
+
+static bool ColumnUnsaved(int Count) {
+  bool Passed = true;
+  for (int Y = 0; Passed && Y < Count; Y++) {
+    const LodSection *Section = LodStoreFind(LodIngestStore(), 1, 0, Y, 0);
+    Passed = Section != NULL && Section->Unsaved;
+  }
+  return Passed;
+}
+
+static bool OpenSaves(const char *Dir) {
+  return LodIngestInit(SAVE_RENDER_DISTANCE, 0, 1) && LodPersistInit(Dir, TEST_SEED);
+}
+
+static void CloseSaves(void) {
+  LodPersistShutdown();
+  LodIngestShutdown();
+}
+
+static bool PersistedColumnIs(LodCacheEntry *Read, int X, int Z, int Count,
+                              bool Generated) {
+  bool Marked = false;
+  int Found =
+      LodPersistReadColumn(1, X, Z, Read, LOD_CACHE_MAX_COLUMN_SECTIONS, &Marked);
+  FreeRead(Read, (Found > 0) ? Found : 0);
+  return Found == Count && Marked == Generated;
+}
+
+// A directory where the region file belongs makes every write of it fail.
+static bool TestFailedSave(LodVoxel *Grid, LodCacheEntry *Read) {
+  char Dir[LOD_CACHE_PATH_CAPACITY];
+  char Path[LOD_CACHE_PATH_CAPACITY];
+  snprintf(Dir, sizeof(Dir), "%s/failed", SCRATCH_DIR);
+  snprintf(Path, sizeof(Path), "%s/l1.0.0.lod", Dir);
+  SetChunkWorkerLodRunner(RunSaveJob);
+  InitChunkWorker(1, SAVE_RENDER_DISTANCE);
+  bool Passed = Check(OpenSaves(Dir) && OsMakeDirectories(Path), "failed-save setup");
+  LodIngestUpdate(0, 0, 0, SAVE_RENDER_DISTANCE);
+  LodPersistStats Stats = {0};
+  LodPersistStats Later = {0};
+
+  Passed = Passed && Check(FillColumn(Grid, 1, 0, 0, SAVE_SECTIONS), "sections to save") &&
+           Check(RunSaves(UNTIL_FAILURE, 0U) && ColumnUnsaved(SAVE_SECTIONS),
+                 "a failed sweep leaves its sections unsaved") &&
+           Check(!LodPersistColumnBusy(1, 0, 0),
+                 "a region waiting for a retry does not hold the fill up");
+
+  // Out of range the copies are parked; back in range they return.
+  LodIngestUpdate(FAR_CHUNK, 0, 0, SAVE_RENDER_DISTANCE);
+  Passed = Passed && Check(RunSaves(UNTIL_PARKED, 0U), "evicted sections parked");
+  LodPersistGetStats(&Stats);
+  Passed = Passed && Check(Stats.PendingSections == SAVE_SECTIONS && Stats.SaveFailures == 0U,
+                           "sections evicted before a retry are kept");
+  LodIngestUpdate(0, 0, 0, SAVE_RENDER_DISTANCE);
+  Passed = Passed && Check(RunSaves(UNTIL_PARKED, 0U) && ColumnUnsaved(SAVE_SECTIONS),
+                           "parked sections return to the store in range");
+  // Marked again, as the fill does once it has completed the column.
+  for (int Y = 0; Y < SAVE_SECTIONS; Y++) {
+    LodIngestMarkGenerated(1, 0, Y, 0);
+  }
+
+  LodIngestUpdate(FAR_CHUNK, 0, 0, SAVE_RENDER_DISTANCE);
+  LodPersistGetStats(&Stats);
+  Passed = Passed && Check(RunSaves(UNTIL_FAILURE, Stats.Cache.RegionWriteFailures),
+                           "the write is tried again");
+  LodPersistGetStats(&Stats);
+  for (int Frame = 0; Frame < SAVE_RENDER_DISTANCE; Frame++) {
+    LodPersistUpdate(false, true);
+    OsSleepMillis(POLL_MS);
+  }
+  LodPersistGetStats(&Later);
+  Passed = Passed && Check(Later.SectionsQueued == Stats.SectionsQueued &&
+                               Later.PendingSections == SAVE_SECTIONS,
+                           "a failing region is not written every frame");
+  Passed = Passed && Check(OsRemoveDirectory(Path) && RunSaves(UNTIL_SAVED, 0U) &&
+                               PersistedColumnIs(Read, 0, 0, SAVE_SECTIONS, true),
+                           "evicted sections reach the disk once it works again");
+
+  // More than can be parked, with nowhere to write: memory stays bounded.
+  RemoveTree(Dir);
+  LodIngestUpdate(0, 0, 0, FLOOD_RENDER_DISTANCE);
+  int Written = 0;
+  for (int X = 0; X < FLOOD_SIDE; X++) {
+    for (int Z = 0; Passed && Z < FLOOD_SIDE; Z++) {
+      Passed = Check(FillColumn(Grid, CASE_UNIFORM, X, Z, FLOOD_HEIGHT), "flood sections");
+      Written += FLOOD_HEIGHT;
+    }
+  }
+  LodPersistGetStats(&Stats);
+  LodIngestUpdate(FAR_CHUNK, 0, 0, FLOOD_RENDER_DISTANCE);
+  Passed = Passed && Check(RunSaves(UNTIL_FAILURE, Stats.Cache.RegionWriteFailures),
+                           "flood of failed saves");
+  LodPersistGetStats(&Stats);
+  Passed = Passed && Check(Stats.PendingSections <= PARKED_MOST && Stats.SaveFailures > 0U &&
+                               (int)Stats.SaveFailures == Written - Stats.PendingSections,
+                           "parked sections are bounded and the rest counted");
+  CloseSaves();
+
+  // A section given up keeps its column from being marked.
+  LodCache *Cache = Passed ? OpenDefault(Dir, true) : NULL;
+  if (Cache != NULL) {
+    LodCacheMarkLost(Cache, 1, 1, 1, 0);
+  }
+  Passed = Passed && Check(Cache != NULL && OsMakeDirectories(Path) &&
+                               !WriteGenerated(Cache, Grid, 1, 0, 1) &&
+                               OsRemoveDirectory(Path) && WriteGenerated(Cache, Grid, 1, 0, 1) &&
+                               ColumnIs(Cache, Read, 1, 1, false),
+                           "a column with a section given up is not marked generated") &&
+           Check(WriteGenerated(Cache, Grid, 1, 1, 2) && ColumnIs(Cache, Read, 1, 2, true),
+                 "the column is marked once the section is written");
+  LodCacheClose(Cache);
+  CloseChunkWorker();
+  SetChunkWorkerLodRunner((LodJobRunner)0);
+  if (Passed) {
+    LogInfo("LOD_TEST: ok failed saves are retried, bounded and never leave a "
+            "false mark (%llu given up)",
+            (unsigned long long)Stats.SaveFailures);
+  }
+  return Passed;
+}
+
+// --- tall columns -----------------------------------------------------------
+
+static bool TestTallColumn(LodVoxel *Grid, LodCacheEntry *Read) {
+  char Dir[LOD_CACHE_PATH_CAPACITY];
+  snprintf(Dir, sizeof(Dir), "%s/tall", SCRATCH_DIR);
+  SetChunkWorkerLodRunner(RunSaveJob);
+  InitChunkWorker(1, SAVE_RENDER_DISTANCE);
+  bool Passed = Check(OpenSaves(Dir), "tall-column setup");
+  LodIngestUpdate(0, 0, 0, FLOOD_RENDER_DISTANCE);
+  // Swept in column order within the region, so the tall one comes last.
+  for (int Column = 0; Passed && Column < FULL_COLUMNS; Column++) {
+    Passed = Check(FillColumn(Grid, 1, Column / LOD_CACHE_REGION_COLUMNS,
+                              Column % LOD_CACHE_REGION_COLUMNS, FULL_HEIGHT),
+                   "columns nearly filling a job");
+  }
+  Passed = Passed && Check(FillColumn(Grid, 1, TALL_COLUMN, 0, TALL_SOLID), "tall column");
+  for (int Y = TALL_SOLID; Passed && Y < TALL_SOLID + TALL_AIR; Y++) {
+    LodSection Air;
+    LodSectionInit(&Air);
+    Passed = Check(LodIngestWriteSynthetic(1, TALL_COLUMN, Y, 0, &Air, ~(uint64_t)0U) ==
+                       LOD_WRITE_APPLIED,
+                   "air above the tall column");
+    LodIngestMarkGenerated(1, TALL_COLUMN, Y, 0);
+  }
+  Passed = Passed && Check(RunSaves(UNTIL_SAVED, 0U), "tall columns saved");
+  for (int Column = 0; Passed && Column < FULL_COLUMNS; Column++) {
+    Passed = Check(PersistedColumnIs(Read, Column / LOD_CACHE_REGION_COLUMNS,
+                                     Column % LOD_CACHE_REGION_COLUMNS, FULL_HEIGHT, true),
+                   "every column of a full job reads back");
+  }
+  Passed = Passed && Check(PersistedColumnIs(Read, TALL_COLUMN, 0,
+                                             LOD_CACHE_MAX_COLUMN_SECTIONS, true),
+                           "a column made tall by air reads back without the air on top");
+  CloseSaves();
+  CloseChunkWorker();
+  SetChunkWorkerLodRunner((LodJobRunner)0);
+  if (Passed) {
+    LogInfo("LOD_TEST: ok full save jobs and columns taller than a read are saved");
+  }
+  return Passed;
+}
+
 // --- precedence across sessions ---------------------------------------------
 
 static void LayeredPatch(LodPatch8 *Patch, BlockID Top, BlockID Below) {
@@ -727,7 +1117,10 @@ bool RunLodCacheSelfTest(void) {
   bool Passed = Check(Grid != NULL && Read != NULL && OsMakeDirectories(SCRATCH_DIR),
                       "cache test scratch");
   Passed = Passed && TestRoundTrip(Grid, Read) && TestInvalidation(Grid, Read) &&
-           TestCorruption(Grid, Read) && TestPrecedenceReload(Grid, Read) &&
+           TestCorruption(Grid, Read) && TestGeneratedMark(Grid, Read) &&
+           TestUnreadableRegion(Grid, Read) && TestFailedSave(Grid, Read) &&
+           TestTallColumn(Grid, Read) &&
+           TestPrecedenceReload(Grid, Read) &&
            TestReadOnly(Grid, Read);
   free(Grid);
   free(Read);

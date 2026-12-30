@@ -32,6 +32,8 @@ enum {
   PACKED8_INDEX_BYTES = LOD_SECTION_VOLUME,
   MAX_PALETTE_BYTES = LOD_PACKED8_MAX_PALETTE * (int)sizeof(LodVoxel),
   MAX_RECORD_BYTES = RECORD_HEADER_BYTES + MAX_PALETTE_BYTES + LOD_DENSE_BYTES,
+  MAX_REGION_BYTES =
+      HEADER_BYTES + (MAX_REGION_ENTRIES * (INDEX_ENTRY_BYTES + MAX_RECORD_BYTES)),
   LOCK_STRIPES = 32,
   // PackBits-style runs: a control byte below RLE_REPEAT_FLAG starts a literal
   // of (control + 1) elements, one at or above it a repeat of
@@ -42,6 +44,7 @@ enum {
   ENCODING_RAW = 0,
   ENCODING_RLE = 1,
   CORRUPT_WARNINGS = 8,
+  WRITE_WARNINGS = 8,
   BYTE_BITS = 8,
   BYTE_MASK = 0xFF,
   WORD_BYTES = 4,
@@ -75,6 +78,8 @@ enum {
   // Room left in a path for a region file name.
   PATH_NAME_ROOM = 32,
   KNOWN_INITIAL = 256,
+  LOST_INITIAL = 256,
+  LOST_LIMIT = 131072,
   REPLACE_ATTEMPTS = 8,
   REPLACE_WAIT_MS = 2,
   KNOWN_LEVEL_SHIFT = 56,
@@ -102,6 +107,16 @@ static const char META_NAME[] = "meta.bin";
 static const char REGION_SUFFIX[] = ".lod";
 static const char TEMP_SUFFIX[] = ".lod.tmp";
 
+// A section the cache should hold but does not.
+typedef struct {
+  int Level;
+  int X;
+  int Y;
+  int Z;
+  // Every section of the region holding (X, Z), not just this one.
+  bool WholeRegion;
+} LostSection;
+
 struct LodCache {
   char Directory[LOD_CACHE_PATH_CAPACITY];
   uint64_t Seed;
@@ -121,6 +136,14 @@ struct LodCache {
   int KnownCapacity;
   int KnownCount;
   bool KnownUnreliable;
+  // Their columns are not marked generated until they are written again: the
+  // rest of such a column would read as a hit with a hole. Under LostLock.
+  pthread_mutex_t LostLock;
+  LostSection *Lost;
+  int LostCount;
+  int LostCapacity;
+  // Some were not remembered: no further column is marked.
+  bool LostUnreliable;
 };
 
 // --- little-endian fields ---------------------------------------------------
@@ -742,6 +765,7 @@ LodCache *LodCacheOpen(const LodCacheConfig *Config) {
   }
   pthread_mutex_init(&Cache->StatsLock, NULL);
   pthread_mutex_init(&Cache->KnownLock, NULL);
+  pthread_mutex_init(&Cache->LostLock, NULL);
   Cache->Stats.Writable = Config->Writable;
 
   int Files = 0;
@@ -787,7 +811,9 @@ void LodCacheClose(LodCache *Cache) {
   }
   pthread_mutex_destroy(&Cache->StatsLock);
   pthread_mutex_destroy(&Cache->KnownLock);
+  pthread_mutex_destroy(&Cache->LostLock);
   free(Cache->Known);
+  free(Cache->Lost);
   free(Cache);
 }
 
@@ -817,12 +843,15 @@ typedef struct {
   const uint8_t *Data;
   // Merge order: a new record (0) replaces an old one (1) of the same key.
   int Age;
+  bool Dropped;
 } RegionEntry;
 
 typedef struct {
   uint32_t EntryCount;
   uint64_t GeneratedMask;
   RegionEntry *Entries;
+  // Not parsed for want of memory, which says nothing about the file.
+  bool NoMemory;
 } RegionIndex;
 
 static bool HeaderMatches(const LodCache *Cache, const uint8_t *Header,
@@ -844,6 +873,7 @@ static bool ParseIndex(const LodCache *Cache, const uint8_t *Bytes,
                        size_t Available, long FileBytes, int Level, int RegionX,
                        int RegionZ, RegionIndex *Index) {
   Index->Entries = NULL;
+  Index->NoMemory = false;
   if (Available < (size_t)HEADER_BYTES ||
       !HeaderMatches(Cache, Bytes, Level, RegionX, RegionZ)) {
     return false;
@@ -864,6 +894,7 @@ static bool ParseIndex(const LodCache *Cache, const uint8_t *Bytes,
   Index->Entries = (RegionEntry *)malloc(
       sizeof(RegionEntry) * ((size_t)Index->EntryCount + 1U));
   if (Index->Entries == NULL) {
+    Index->NoMemory = true;
     return false;
   }
   for (uint32_t Idx = 0; Idx < Index->EntryCount; Idx++) {
@@ -876,6 +907,7 @@ static bool ParseIndex(const LodCache *Cache, const uint8_t *Bytes,
     Entry->Checksum = Get64(At + ENTRY_CHECKSUM_AT);
     Entry->Data = NULL;
     Entry->Age = 1;
+    Entry->Dropped = false;
     if (Entry->Column >= REGION_COLUMN_COUNT || Entry->Offset < IndexEnd ||
         Entry->Size > (uint32_t)MAX_RECORD_BYTES ||
         (long)Entry->Offset + (long)Entry->Size > FileBytes) {
@@ -912,17 +944,58 @@ static void FreeEntries(LodCacheEntry *Out, int Count) {
   }
 }
 
-// The column's records, already located in Index and read into Buffer (which
-// starts at file offset First), decoded into Out. -1 on a bad record.
-static int DecodeColumn(const RegionIndex *Index, uint32_t Begin, uint32_t End,
-                        const uint8_t *Buffer, uint32_t First, uint8_t *Work,
-                        LodCacheEntry *Out, int Capacity) {
+static bool IsAirRecord(const RegionEntry *Entry) {
+  return Entry->Size == (uint32_t)RECORD_HEADER_BYTES &&
+         Entry->Data[RECORD_MODE_AT] == (uint8_t)LOD_STORAGE_UNIFORM &&
+         (Get32(Entry->Data + RECORD_UNIFORM_AT) & LOD_VOXEL_ID_MASK) == BLOCK_ID_AIR;
+}
+
+// Drops records of air, highest first, from every column (Entries is sorted)
+// taller than a read can return. Returns how many entries are left.
+static int FitColumns(RegionEntry *Entries, int Count) {
+  int Start = 0;
+  int Kept = 0;
+  while (Start < Count) {
+    int End = Start + 1;
+    while (End < Count && Entries[End].Column == Entries[Start].Column) {
+      End++;
+    }
+    int Excess = End - Start - LOD_CACHE_MAX_COLUMN_SECTIONS;
+    for (int Idx = End - 1; Idx >= Start && Excess > 0; Idx--) {
+      if (IsAirRecord(&Entries[Idx])) {
+        Entries[Idx].Dropped = true;
+        Excess--;
+      }
+    }
+    for (int Idx = Start; Idx < End; Idx++) {
+      if (!Entries[Idx].Dropped) {
+        Entries[Kept++] = Entries[Idx];
+      }
+    }
+    Start = End;
+  }
+  return Kept;
+}
+
+// One column's records, located in its region's index and already read into
+// Buffer (which starts at file offset First), decoded into Out. -1 on a bad
+// record.
+static int DecodeColumn(RegionEntry *Entries, int Total, const uint8_t *Buffer,
+                        uint32_t First, uint8_t *Work, LodCacheEntry *Out,
+                        int Capacity) {
+  for (int Idx = 0; Idx < Total; Idx++) {
+    RegionEntry *Entry = &Entries[Idx];
+    Entry->Data = Buffer + (Entry->Offset - First);
+    if (Fnv(FNV_OFFSET, Entry->Data, Entry->Size) != Entry->Checksum) {
+      return -1;
+    }
+  }
+  int Fitting = FitColumns(Entries, Total);
   int Count = 0;
-  for (uint32_t Idx = Begin; Idx < End; Idx++) {
-    const RegionEntry *Entry = &Index->Entries[Idx];
-    const uint8_t *Record = Buffer + (Entry->Offset - First);
-    if (Count >= Capacity || Fnv(FNV_OFFSET, Record, Entry->Size) != Entry->Checksum ||
-        !DeserializeSection(Record, Entry->Size, Work, &Out[Count].Section)) {
+  for (int Idx = 0; Idx < Fitting; Idx++) {
+    const RegionEntry *Entry = &Entries[Idx];
+    if (Count >= Capacity ||
+        !DeserializeSection(Entry->Data, Entry->Size, Work, &Out[Count].Section)) {
       FreeEntries(Out, Count);
       return -1;
     }
@@ -1008,7 +1081,8 @@ int LodCacheReadColumn(LodCache *Cache, int Level, int X, int Z,
       Problem = "unreadable record";
       if (Buffer != NULL && Work != NULL && fseek(File, (long)First, SEEK_SET) == 0 &&
           fread(Buffer, 1, ReadBytes, File) == ReadBytes) {
-        Result = DecodeColumn(&Index, Begin, End, Buffer, First, Work, Out, Capacity);
+        Result = DecodeColumn(Index.Entries + Begin, (int)(End - Begin), Buffer, First,
+                              Work, Out, Capacity);
         Problem = (Result < 0) ? "record failed its checksum or bounds" : NULL;
       }
     }
@@ -1057,42 +1131,166 @@ static int CompareItems(const void *Left, const void *Right) {
   return 0;
 }
 
-// The records of the region file as it is, checksums verified (bad ones are
-// dropped). *OutFile owns the bytes the entries point into.
-static int LoadOldEntries(LodCache *Cache, const char *Path, int Level,
-                          int RegionX, int RegionZ, uint8_t **OutFile,
-                          long *OutBytes, RegionEntry *Entries, uint64_t *Mask) {
-  *OutFile = NULL;
+// --- lost sections ----------------------------------------------------------
+
+static void AddLost(LodCache *Cache, LostSection Lost) {
+  pthread_mutex_lock(&Cache->LostLock);
+  if (Cache->LostCount == Cache->LostCapacity && Cache->LostCapacity < LOST_LIMIT) {
+    int Capacity = (Cache->LostCapacity > 0) ? Cache->LostCapacity * 2 : LOST_INITIAL;
+    LostSection *Grown =
+        (LostSection *)realloc(Cache->Lost, (size_t)Capacity * sizeof(LostSection));
+    if (Grown != NULL) {
+      Cache->Lost = Grown;
+      Cache->LostCapacity = Capacity;
+    }
+  }
+  if (Cache->LostCount < Cache->LostCapacity) {
+    Cache->Lost[Cache->LostCount++] = Lost;
+  } else {
+    Cache->LostUnreliable = true;
+  }
+  pthread_mutex_unlock(&Cache->LostLock);
+}
+
+void LodCacheMarkLost(LodCache *Cache, int Level, int X, int Y, int Z) {
+  AddLost(Cache, (LostSection){.Level = Level, .X = X, .Y = Y, .Z = Z});
+}
+
+// Whether Items (sorted) writes the section again with nothing missing: from a
+// column generated whole, or real in every cell.
+static bool RewritesWhole(const LodCacheItem *Items, int Count, int Level, int X,
+                          int Y, int Z) {
+  LodCacheItem Key = {.Level = Level, .X = X, .Y = Y, .Z = Z};
+  const LodCacheItem *Found = (const LodCacheItem *)bsearch(
+      &Key, Items, (size_t)Count, sizeof(LodCacheItem), CompareItems);
+  return Found != NULL && (Found->Section->GeneratedColumn ||
+                           Found->Section->IngestedCells == ~(uint64_t)0U);
+}
+
+// The columns (as mask bits) of the region that miss a lost section Items does
+// not write again. Forget drops the ones it does, once they are on disk.
+static uint64_t LostColumns(LodCache *Cache, const LodCacheItem *Items, int Count,
+                            bool Forget) {
+  int RegionX = LodFloorShift(Items[0].X, LOD_CACHE_REGION_SHIFT);
+  int RegionZ = LodFloorShift(Items[0].Z, LOD_CACHE_REGION_SHIFT);
+  pthread_mutex_lock(&Cache->LostLock);
+  uint64_t Mask = Cache->LostUnreliable ? ~(uint64_t)0U : 0U;
+  int Kept = 0;
+  for (int Idx = 0; Idx < Cache->LostCount; Idx++) {
+    LostSection Lost = Cache->Lost[Idx];
+    bool Found = false;
+    if (Lost.Level == Items[0].Level &&
+        LodFloorShift(Lost.X, LOD_CACHE_REGION_SHIFT) == RegionX &&
+        LodFloorShift(Lost.Z, LOD_CACHE_REGION_SHIFT) == RegionZ) {
+      Found = !Lost.WholeRegion &&
+              RewritesWhole(Items, Count, Lost.Level, Lost.X, Lost.Y, Lost.Z);
+      if (Lost.WholeRegion) {
+        Mask = ~(uint64_t)0U;
+      } else if (!Found) {
+        Mask |= (uint64_t)1U << (unsigned)LocalColumn(Lost.X, Lost.Z);
+      }
+    }
+    if (!Forget || !Found) {
+      Cache->Lost[Kept++] = Lost;
+    }
+  }
+  Cache->LostCount = Kept;
+  pthread_mutex_unlock(&Cache->LostLock);
+  return Mask;
+}
+
+typedef enum { REGION_ABSENT, REGION_READ, REGION_INVALID, REGION_UNREADABLE } RegionStatus;
+
+// The whole region file into *Out (allocated when REGION_READ). Only a file
+// that is not there is absent: any other failure may pass, and what the file
+// holds must then not be replaced.
+static RegionStatus ReadRegionFile(const char *Path, uint8_t **Out, long *OutBytes) {
+  *Out = NULL;
   *OutBytes = 0;
-  int Size = 0;
-  FILE *Probe = fopen(Path, "rb");
-  if (Probe == NULL) {
+  errno = 0;
+  FILE *File = fopen(Path, "rb");
+  if (File == NULL) {
+    return (errno == ENOENT) ? REGION_ABSENT : REGION_UNREADABLE;
+  }
+  // Some systems open a directory and fail only here.
+  bool Failed = fgetc(File) == EOF && ferror(File) != 0;
+  long Size = Failed ? -1 : FileSize(File);
+  RegionStatus Status = REGION_UNREADABLE;
+  if (Size > (long)MAX_REGION_BYTES) {
+    Status = REGION_INVALID;
+  } else if (Size >= 0) {
+    uint8_t *Bytes = (uint8_t *)malloc((size_t)Size + 1U);
+    if (Bytes != NULL && fread(Bytes, 1, (size_t)Size, File) == (size_t)Size) {
+      Status = REGION_READ;
+      *Out = Bytes;
+    } else {
+      free(Bytes);
+    }
+  }
+  fclose(File);
+  *OutBytes = (Size > 0) ? Size : 0;
+  return Status;
+}
+
+// The records of the region file as it is, checksums verified. A bad one is
+// dropped, and with it its column's generated mark unless Items replaces it.
+// *OutFile owns the bytes the entries point into. -1 when the file could not
+// be read.
+static int LoadOldEntries(LodCache *Cache, const char *Path, int Level,
+                          int RegionX, int RegionZ, const LodCacheItem *Items,
+                          int Count, uint8_t **OutFile,
+                          long *OutBytes, RegionEntry *Entries, uint64_t *Mask) {
+  uint8_t *File = NULL;
+  RegionStatus Status = ReadRegionFile(Path, &File, OutBytes);
+  *OutFile = NULL;
+  LostSection Region = {.Level = Level,
+                        .X = RegionX * LOD_CACHE_REGION_COLUMNS,
+                        .Z = RegionZ * LOD_CACHE_REGION_COLUMNS,
+                        .WholeRegion = true};
+  if (Status == REGION_UNREADABLE) {
+    return -1;
+  }
+  if (Status == REGION_ABSENT) {
+    // Removed behind the cache's back: what it held is unknown.
+    if (KnownHas(Cache, Level, RegionX, RegionZ)) {
+      AddLost(Cache, Region);
+    }
     return 0;
   }
-  fclose(Probe);
-  uint8_t *File = ReadBinaryFile(Path, &Size);
   RegionIndex Index = {0};
-  if (File == NULL || !ParseIndex(Cache, File, (size_t)Size, Size, Level, RegionX,
-                                  RegionZ, &Index)) {
+  if (Status == REGION_INVALID ||
+      !ParseIndex(Cache, File, (size_t)*OutBytes, *OutBytes, Level, RegionX, RegionZ,
+                  &Index)) {
+    if (Index.NoMemory) {
+      free(File);
+      return -1;
+    }
     CountCorrupt(Cache, Path, "invalid region rewritten from scratch");
+    AddLost(Cache, Region);
     free(File);
-    *OutBytes = (Size > 0) ? Size : 0;
     return 0;
   }
+  *Mask = Index.GeneratedMask;
   int Kept = 0;
   for (uint32_t Idx = 0; Idx < Index.EntryCount; Idx++) {
     RegionEntry Entry = Index.Entries[Idx];
     Entry.Data = File + Entry.Offset;
     if (Fnv(FNV_OFFSET, Entry.Data, Entry.Size) != Entry.Checksum) {
       CountCorrupt(Cache, Path, "record failed its checksum, dropped");
+      LostSection Lost = {.Level = Level,
+                          .X = Region.X + (Entry.Column / LOD_CACHE_REGION_COLUMNS),
+                          .Y = Entry.Y,
+                          .Z = Region.Z + (Entry.Column % LOD_CACHE_REGION_COLUMNS)};
+      if (!RewritesWhole(Items, Count, Level, Lost.X, Lost.Y, Lost.Z)) {
+        *Mask &= ~((uint64_t)1U << (unsigned)Entry.Column);
+        AddLost(Cache, Lost);
+      }
       continue;
     }
     Entries[Kept++] = Entry;
   }
-  *Mask = Index.GeneratedMask;
   free(Index.Entries);
   *OutFile = File;
-  *OutBytes = Size;
   return Kept;
 }
 
@@ -1230,7 +1428,8 @@ static bool WriteFileReplacing(const char *Temp, const char *Path,
   return Replaced;
 }
 
-static bool WriteRegion(LodCache *Cache, const LodCacheItem *Items, int Count) {
+// Items: one region's, sorted.
+static bool WriteRegion(LodCache *Cache, LodCacheItem *Items, int Count) {
   double Start = OsGetTimeSeconds();
   int Level = Items[0].Level;
   int RegionX = LodFloorShift(Items[0].X, LOD_CACHE_REGION_SHIFT);
@@ -1257,11 +1456,15 @@ static bool WriteRegion(LodCache *Cache, const LodCacheItem *Items, int Count) {
   uint8_t *OldFile = NULL;
   long OldBytes = 0;
   int Merged = Count;
+  uint64_t OldMask = 0;
   if (Passed) {
-    uint64_t OldMask = 0;
-    Merged += LoadOldEntries(Cache, Path, Level, RegionX, RegionZ, &OldFile,
-                             &OldBytes, Entries + Count, &OldMask);
-    Mask |= OldMask;
+    int Old = LoadOldEntries(Cache, Path, Level, RegionX, RegionZ, Items, Count,
+                             &OldFile, &OldBytes, Entries + Count, &OldMask);
+    Passed = Old >= 0;
+    Merged += Passed ? Old : 0;
+  }
+  if (Passed) {
+    Mask = (Mask & ~LostColumns(Cache, Items, Count, false)) | OldMask;
     qsort(Entries, (size_t)Merged, sizeof(RegionEntry), CompareEntries);
     int Unique = 0;
     for (int Idx = 0; Idx < Merged; Idx++) {
@@ -1271,10 +1474,13 @@ static bool WriteRegion(LodCache *Cache, const LodCacheItem *Items, int Count) {
       }
       Entries[Unique++] = Entries[Idx];
     }
-    Merged = Unique;
+    Merged = FitColumns(Entries, Unique);
     Passed = Merged <= MAX_REGION_ENTRIES &&
              LayOut(Cache, Level, RegionX, RegionZ, Entries, Merged, Mask, &Out) &&
              WriteFileReplacing(Temp, Path, &Out);
+    if (Passed) {
+      (void)LostColumns(Cache, Items, Count, true);
+    }
   }
   pthread_mutex_unlock(Lock);
 
@@ -1293,11 +1499,16 @@ static bool WriteRegion(LodCache *Cache, const LodCacheItem *Items, int Count) {
     Cache->Stats.RegionWrites++;
     Cache->Stats.FileBytesWritten += Out.Used;
   }
+  uint64_t Failures = Cache->Stats.RegionWriteFailures;
+  Cache->Stats.RegionWriteFailures += Passed ? 0U : 1U;
   Cache->Stats.WriteMicros += Micros;
   pthread_mutex_unlock(&Cache->StatsLock);
+  for (int Idx = 0; Idx < Count; Idx++) {
+    Items[Idx].Saved = Passed;
+  }
   if (Passed) {
     KnownAdd(Cache, Level, RegionX, RegionZ);
-  } else {
+  } else if (Failures < (uint64_t)WRITE_WARNINGS) {
     LogWarn("LOD_CACHE: could not write %s", Path);
   }
   free(OldFile);

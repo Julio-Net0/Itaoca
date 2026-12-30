@@ -20,6 +20,12 @@
 // pending is not read back (LodPersistColumnBusy), so a read never sees half a
 // column or an older copy.
 //
+// A region whose write fails (full disk, file held by another program) is
+// tried again after a growing wait. Meanwhile its resident sections stay
+// unsaved in the store and its evicted ones are parked in memory up to a
+// limit, past which they are given up, synthetic ones first. A parked section
+// whose column comes back into range returns to the store.
+//
 // Main thread only, except LodPersistReadColumn and LodPersistRunJob.
 
 // Jobs ids from this base on, handed to the fill's worker runner, are saves.
@@ -48,8 +54,9 @@ void LodPersistCountColumn(bool Hit, int SectionsLoaded);
 // Once per frame, after LodFillUpdate. WorldBusy and FillIdle gate the sweep.
 void LodPersistUpdate(bool WorldBusy, bool FillIdle);
 
-// Nothing unsaved in the store, held or being written (true when off). Walks
-// the store, so for scripts, not per frame.
+// Nothing unsaved in the store, held or being written, regions waiting to be
+// tried again aside (true when off). Walks the store, so for scripts, not per
+// frame.
 bool LodPersistIdle(void);
 
 typedef struct {
@@ -57,8 +64,8 @@ typedef struct {
   uint64_t Hits;
   uint64_t Misses;
   uint64_t SectionsLoaded;
-  // Sections handed to save jobs, and those not saved (out of memory or a
-  // failed write).
+  // Sections handed to save jobs, and those given up or left for a later sweep
+  // (out of memory, or a write that kept failing).
   uint64_t SectionsQueued;
   uint64_t SaveFailures;
   int PendingSections;
