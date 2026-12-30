@@ -816,7 +816,11 @@ def assert_idle_profiler(state: dict[str, Any], label: str) -> None:
 def verify_smoke(out_dir: Path, run_log: str, render_distance: int) -> None:
     require("Noclip activated" in run_log, "smoke: missing 'Noclip activated' in run.log")
     require("Tp to X:0.0 Y:360.0 Z:0.0" in run_log, "smoke: missing teleport confirmation in run.log")
-    require("X:0.0 Y:360.0 Z:0.0" in run_log, "smoke: missing /pos output in run.log")
+    # The whole line: "Tp to X:..." holds the same coordinates.
+    require(
+        re.search(r"^\s*\| X:0\.0 Y:360\.0 Z:0\.0$", run_log, re.MULTILINE) is not None,
+        "smoke: missing /pos output in run.log",
+    )
     require(
         f"World Seed: {EXPECTED_SEED}" in run_log,
         f"smoke: expected 'World Seed: {EXPECTED_SEED}' in run.log",
@@ -852,13 +856,17 @@ def verify_spawn_overview(out_dir: Path, _run_log: str, render_distance: int) ->
 
 def verify_lod_edge(out_dir: Path, _run_log: str, _render_distance: int) -> None:
     lod = load_json(out_dir / "lod_settled.json")["lod"]
-    if lod["drawn"] and lod["genEnabled"]:
-        require(lod["genIdle"] is True, "lod_settled.json: the LOD fill is not idle")
-        require(
-            lod["heldCoarse"] == 0,
-            f"lod_settled.json: {lod['heldCoarse']} LOD sections near enough to refine are drawn "
-            "coarse for want of a child",
-        )
+    require(
+        lod["drawn"] and lod["genEnabled"],
+        f"lod_settled.json: LOD is not active (drawn {lod['drawn']}, genEnabled {lod['genEnabled']}), "
+        "so nothing was checked; pass --skip lod_edge for a run without LOD",
+    )
+    require(lod["genIdle"] is True, "lod_settled.json: the LOD fill is not idle")
+    require(
+        lod["heldCoarse"] == 0,
+        f"lod_settled.json: {lod['heldCoarse']} LOD sections near enough to refine are drawn "
+        "coarse for want of a child",
+    )
 
 
 def assert_lod_tint_reuse(out_dir: Path, scenario: str) -> None:
@@ -2038,8 +2046,8 @@ def run_server_selftest(
     name: str,
     flag: str,
     marker: str,
-) -> tuple[float, str]:
-    """Runs ItaocaServer with a self-test flag and checks its PASS/FAIL lines."""
+) -> float:
+    """Runs ItaocaServer with a self-test flag and checks its log."""
     out_dir = out_root / name
     if out_dir.exists():
         shutil.rmtree(out_dir)
@@ -2067,7 +2075,30 @@ def run_server_selftest(
 
     require(f"{marker}: FAIL" not in combined_log, f"{name}: a check reported FAIL")
     require(f"{marker}: PASS" in combined_log, f"{name}: missing '{marker}: PASS' in server.log")
-    return elapsed, combined_log
+    check_selftest_log(flag, name, combined_log)
+    return elapsed
+
+
+def check_selftest_log(flag: str, name: str, log: str) -> None:
+    """What the log of a passing self-test must show besides its PASS line.
+    run_gates.py applies this to its own self-test runs as well."""
+    if flag == "--test-protocol":
+        passed_checks = log.count("PROTOCOL_TEST: ok ")
+        require(
+            passed_checks == EXPECTED_PROTOCOL_CHECKS,
+            f"{name}: expected {EXPECTED_PROTOCOL_CHECKS} passing checks, got {passed_checks}",
+        )
+    elif flag == "--test-worldgen":
+        require(
+            "WORLDGEN_TEST: ok every class exercised" in log,
+            f"{name}: the class-coverage check did not run",
+        )
+    elif flag == "--test-load-volumes":
+        require(
+            f"WORLD: load volumes valid for chunk Y -40..70, R {MIN_RENDER_DISTANCE}..{MAX_RENDER_DISTANCE}"
+            in log,
+            f"{name}: missing 'WORLD: load volumes valid' over the full sweep",
+        )
 
 
 def run_server_protocol_scenario(
@@ -2076,16 +2107,10 @@ def run_server_protocol_scenario(
     out_root: Path,
     timeout_seconds: int,
 ) -> float:
-    elapsed, combined_log = run_server_selftest(
+    return run_server_selftest(
         server_binary, repo_root, out_root, timeout_seconds,
         "server_protocol", "--test-protocol", "PROTOCOL_TEST",
     )
-    passed_checks = combined_log.count("PROTOCOL_TEST: ok ")
-    require(
-        passed_checks == EXPECTED_PROTOCOL_CHECKS,
-        f"server_protocol: expected {EXPECTED_PROTOCOL_CHECKS} passing checks, got {passed_checks}",
-    )
-    return elapsed
 
 
 def run_server_worldgen_scenario(
@@ -2094,15 +2119,10 @@ def run_server_worldgen_scenario(
     out_root: Path,
     timeout_seconds: int,
 ) -> float:
-    elapsed, combined_log = run_server_selftest(
+    return run_server_selftest(
         server_binary, repo_root, out_root, timeout_seconds,
         "server_worldgen", "--test-worldgen", "WORLDGEN_TEST",
     )
-    require(
-        "WORLDGEN_TEST: ok every class exercised" in combined_log,
-        "server_worldgen: the class-coverage check did not run",
-    )
-    return elapsed
 
 
 def run_server_load_volumes_scenario(
@@ -2112,16 +2132,10 @@ def run_server_load_volumes_scenario(
     timeout_seconds: int,
 ) -> float:
     """The chunk load volume check, once per suite instead of at every client exit."""
-    elapsed, combined_log = run_server_selftest(
+    return run_server_selftest(
         server_binary, repo_root, out_root, timeout_seconds,
         "server_load_volumes", "--test-load-volumes", "LOAD_VOLUME_TEST",
     )
-    require(
-        f"WORLD: load volumes valid for chunk Y -40..70, R {MIN_RENDER_DISTANCE}..{MAX_RENDER_DISTANCE}"
-        in combined_log,
-        "server_load_volumes: missing 'WORLD: load volumes valid' over the full sweep",
-    )
-    return elapsed
 
 
 def add_window_arguments(parser: argparse.ArgumentParser) -> None:
@@ -2292,7 +2306,18 @@ def main() -> int:
         choices=[scenario[0] for scenario in SCENARIOS],
         default=[],
         metavar="SCENARIO",
-        help="Scripted scenario to leave out; may be given more than once.",
+        help=(
+            "Scripted scenario to leave out; may be given more than once. --golden and "
+            "--golden-capture always leave out lod_edge, which needs the synthetic LOD they turn off."
+        ),
+    )
+    parser.add_argument(
+        "--skip-server",
+        action="store_true",
+        help=(
+            "Leave out the server self-tests (protocol, worldgen, load volumes), for a caller that "
+            "has just run them; headless_server still runs."
+        ),
     )
     parser.add_argument(
         "--lod-gen",
@@ -2342,6 +2367,9 @@ def main() -> int:
     lod_gen = args.lod_gen
     if lod_gen is None and (args.golden is not None or args.golden_capture is not None):
         lod_gen = "off"
+    skipped_scenarios = dict.fromkeys(args.skip, "--skip")
+    if args.golden is not None or args.golden_capture is not None:
+        skipped_scenarios.setdefault("lod_edge", "no synthetic LOD in golden runs")
     print(f"Running regression suite with binary: {binary}")
     print(
         f"Render distance {render_distance} "
@@ -2386,56 +2414,35 @@ def main() -> int:
         print(f"[FAIL] headless_server: {exc}", file=sys.stderr)
         return 1
 
-    sys.stdout.write(f"  -> {'server_protocol':<16} ({server_binary.name} --test-protocol) ... ")
-    sys.stdout.flush()
-    try:
-        protocol_elapsed = run_server_protocol_scenario(
-            server_binary=server_binary,
-            repo_root=repo_root,
-            out_root=out_root,
-            timeout_seconds=args.timeout,
-        )
-        print(f"PASS ({protocol_elapsed:.2f}s)")
-    except Exception as exc:  # noqa: BLE001
-        print("FAIL")
-        print(f"[FAIL] server_protocol: {exc}", file=sys.stderr)
-        return 1
-
-    sys.stdout.write(f"  -> {'server_worldgen':<16} ({server_binary.name} --test-worldgen) ... ")
-    sys.stdout.flush()
-    try:
-        worldgen_elapsed = run_server_worldgen_scenario(
-            server_binary=server_binary,
-            repo_root=repo_root,
-            out_root=out_root,
-            timeout_seconds=args.timeout,
-        )
-        print(f"PASS ({worldgen_elapsed:.2f}s)")
-    except Exception as exc:  # noqa: BLE001
-        print("FAIL")
-        print(f"[FAIL] server_worldgen: {exc}", file=sys.stderr)
-        return 1
-
-    sys.stdout.write(f"  -> {'server_load_volumes':<16} ({server_binary.name} --test-load-volumes) ... ")
-    sys.stdout.flush()
-    try:
-        volumes_elapsed = run_server_load_volumes_scenario(
-            server_binary=server_binary,
-            repo_root=repo_root,
-            out_root=out_root,
-            timeout_seconds=args.timeout,
-        )
-        print(f"PASS ({volumes_elapsed:.2f}s)")
-    except Exception as exc:  # noqa: BLE001
-        print("FAIL")
-        print(f"[FAIL] server_load_volumes: {exc}", file=sys.stderr)
-        return 1
+    server_selftests = (
+        ("server_protocol", "--test-protocol", run_server_protocol_scenario),
+        ("server_worldgen", "--test-worldgen", run_server_worldgen_scenario),
+        ("server_load_volumes", "--test-load-volumes", run_server_load_volumes_scenario),
+    )
+    for name, flag, run_selftest in server_selftests:
+        sys.stdout.write(f"  -> {name:<16} ({server_binary.name} {flag}) ... ")
+        sys.stdout.flush()
+        if args.skip_server:
+            print("SKIPPED (--skip-server)")
+            continue
+        try:
+            selftest_elapsed = run_selftest(
+                server_binary=server_binary,
+                repo_root=repo_root,
+                out_root=out_root,
+                timeout_seconds=args.timeout,
+            )
+            print(f"PASS ({selftest_elapsed:.2f}s)")
+        except Exception as exc:  # noqa: BLE001
+            print("FAIL")
+            print(f"[FAIL] {name}: {exc}", file=sys.stderr)
+            return 1
 
     for name, script_rel, verifier, min_timeout in SCENARIOS:
         sys.stdout.write(f"  -> {name:<16} ({script_rel}) ... ")
         sys.stdout.flush()
-        if name in args.skip:
-            print("SKIPPED (--skip)")
+        if name in skipped_scenarios:
+            print(f"SKIPPED ({skipped_scenarios[name]})")
             continue
         try:
             elapsed = run_scenario(
@@ -2490,9 +2497,11 @@ def main() -> int:
         print(f"Golden manifest written to {manifest_path}")
 
     total_elapsed = time.monotonic() - total_start
-    skipped = f", {len(set(args.skip))} skipped" if args.skip else ""
+    skip_count = len(skipped_scenarios) + (len(server_selftests) if args.skip_server else 0)
+    skipped = f", {skip_count} skipped" if skip_count else ""
+    # One more than the listed ones: headless_server.
     print(
-        f"All {len(SCENARIOS) + 4 - len(set(args.skip))} regression scenarios passed "
+        f"All {len(SCENARIOS) + len(server_selftests) + 1 - skip_count} regression scenarios passed "
         f"in {total_elapsed:.2f}s{skipped}."
     )
     return 0

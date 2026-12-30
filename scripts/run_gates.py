@@ -12,19 +12,22 @@ assets/ (--new defaults to build). The steps:
    the regression seed, seed 1 and seed 20261201, then light, noise, protocol
    and load volumes, read-only, each build from a copy of its own. A test fails
    when its exit code differs between the builds, when its log differs from
-   base's once timing values are masked (LOG_MASKS, DROPPED_LINES), or when it
-   fails and is not in KNOWN_FAILURES.
+   base's once timing values are masked (LOG_MASKS, DROPPED_LINES), when it
+   fails and is not in KNOWN_FAILURES, or when it exits with 0 without its
+   "<NAME>_TEST: PASS" line or without what run_regression.py also expects of
+   it (check_selftest_log).
 2. clang-tidy on the changed C files, alongside step 1, one process per file:
    the .c files changed against HEAD (or --since, or --files), plus the .c files
    that include a changed header. Any warning fails.
 3. One idle machine wait, then the golden suite at R8 and at R16 against
    --golden and the plain suite at R16, one after another with nothing else of
-   this command running.
+   this command running. When step 1 ran, the suites get --skip-server, so
+   they do not repeat its self-tests.
 
 Every step runs and is reported even after a failure, so one run gives the whole
 picture; --fail-fast skips step 3 after a failure in steps 1 and 2 and the rest
 of step 3 after a failure there. A known failure shows as KNOWN FAIL and passes
-only while it fails the same way, with the same message, on both builds.
+only while it fails the same way, with the same messages, on both builds.
 
 Logs land in a new folder (default under the system temp folder; --out-root);
 the summary names the log of every failing step. Building the base is left to
@@ -56,7 +59,7 @@ SCRIPTS = Path(__file__).resolve().parent
 REPO_ROOT = SCRIPTS.parent
 sys.path.insert(0, str(SCRIPTS))
 from bench_load import wait_idle  # noqa: E402
-from run_regression import EXPECTED_SEED  # noqa: E402
+from run_regression import EXPECTED_SEED, RegressionFailure, check_selftest_log  # noqa: E402
 
 # (flag, seed): None runs with the read-only seed, which is the regression seed.
 SELF_TESTS: tuple[tuple[str, str | None], ...] = (
@@ -72,23 +75,41 @@ SELF_TESTS: tuple[tuple[str, str | None], ...] = (
     ("--test-load-volumes", None),
 )
 SELF_TEST_TIMEOUT = 900
+# The "<NAME>_TEST: PASS" line each self-test ends with.
+PASS_MARKERS: dict[str, str] = {
+    "--test-worldgen": "WORLDGEN_TEST",
+    "--test-lod": "LOD_TEST",
+    "--test-light": "LIGHT_TEST",
+    "--test-noise": "NOISE_TEST",
+    "--test-protocol": "PROTOCOL_TEST",
+    "--test-load-volumes": "LOAD_VOLUME_TEST",
+}
 
 
 @dataclass(frozen=True)
 class KnownFailure:
     flag: str
     seed: str | None
-    message: str  # the exact "<NAME>_TEST: FAIL ..." text, without the log level
+    # Every exact "<NAME>_TEST: FAIL ..." text of the test, without the log level,
+    # in the order logged.
+    messages: tuple[str, ...]
 
 
 # Self-test failures that fail on master too and are tracked apart. Each must keep
-# failing with exactly this message, the same on both builds; remove an entry once
-# its test passes.
+# failing with exactly these messages, the same on both builds; remove an entry
+# once its test passes.
 KNOWN_FAILURES: tuple[KnownFailure, ...] = (
-    KnownFailure("--test-worldgen", "20261201",
-                 "WORLDGEN_TEST: FAIL no structure within 64 grid cells of the origin, "
-                 "so the structure pass went unchecked"),
-    KnownFailure("--test-lod", "1", "LOD_TEST: FAIL synthetic light follows the terrain"),
+    KnownFailure("--test-worldgen", "20261201", (
+        "WORLDGEN_TEST: FAIL no structure within 64 grid cells of the origin, "
+        "so the structure pass went unchecked",
+        "WORLDGEN_TEST: FAIL no flooded cave water in 24 candidate cubes, so the flood "
+        "checks went unchecked",
+        "WORLDGEN_TEST: FAIL no cube in the stone-deepslate band holds both blocks",
+    )),
+    KnownFailure("--test-lod", "1", (
+        "LOD_TEST: FAIL synthetic light follows the terrain",
+        "LOD_TEST: FAIL level 3 agreement with trees above its minimums (94/25)",
+    )),
 )
 
 # Applied to every line of both logs before they are compared: (what, pattern,
@@ -191,19 +212,28 @@ def judge_self_test(flag: str, seed: str | None, base: tuple[int, Path, float],
         problems.append("known failure now passes, remove it from KNOWN_FAILURES")
     elif new[0] == 0 and new_fails:
         problems.append(f"FAIL line with exit code 0: {new_fails[0]}")
+    elif new[0] == 0:
+        marker = f"{PASS_MARKERS[flag]}: PASS"
+        if marker not in new_text:
+            problems.append(f"exit code 0 with no '{marker}' line")
+        else:
+            try:
+                check_selftest_log(flag, name, new_text)
+            except RegressionFailure as exc:
+                problems.append(str(exc))
     elif new[0] != 0 and known is None:
         shown = new_fails[0] if new_fails else f"exit code {new[0]} with no FAIL line"
         problems.append(f"fails: {shown}")
     elif new[0] != 0 and known is not None:
-        if new_fails != [known.message]:
-            problems.append(f"known failure changed: expected '{known.message}', got "
+        if new_fails != list(known.messages):
+            problems.append(f"known failure changed: expected {list(known.messages)}, got "
                             f"{new_fails or ['no FAIL line']}")
         if base_fails != new_fails:
             problems.append(f"base fails differently: {base_fails or ['no FAIL line']}")
     if problems:
         return Row(f"self-test {name}", "FAIL", new[2], "; ".join(problems), log)
     if known is not None:
-        return Row(f"self-test {name}", "KNOWN FAIL", new[2], known.message, None)
+        return Row(f"self-test {name}", "KNOWN FAIL", new[2], "; ".join(known.messages), None)
     return Row(f"self-test {name}", "PASS", new[2])
 
 
@@ -303,12 +333,13 @@ def run_tidy(name: str, build: Path, log_dir: Path) -> Row:
 
 
 def run_suite(step: str, binary: Path, render_distance: int, golden: Path | None, hidden: bool,
-              work: Path) -> Row:
+              work: Path, skip_server: bool) -> Row:
     log = work / f"{step}.log"
     cmd = [sys.executable, str(SCRIPTS / "run_regression.py"), "--binary", str(binary),
            "--render-distance", str(render_distance), "--out-root", str(work / step)]
     cmd += ["--golden", str(golden)] if golden is not None else []
     cmd += ["--hidden"] if hidden else []
+    cmd += ["--skip-server"] if skip_server else []
     start = time.monotonic()
     done = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, errors="replace", check=False)
     output = (done.stdout or "") + (done.stderr or "")
@@ -438,6 +469,8 @@ def main() -> int:
                 rows.append(judge_self_test(flag, seed, tests["base"][(flag, seed)],
                                             tests["new"][(flag, seed)], work / "selftests" / "diff"))
     rows += tidy_rows
+    # The suites repeat some of the self-tests; not needed when this run made them.
+    self_tested = set(tests) == {"base", "new"}
     print(f"Self-tests and tidy done in {time.monotonic() - total_start:.1f} s", flush=True)
 
     # Step 3, alone and in series.
@@ -452,7 +485,8 @@ def main() -> int:
                 rows.append(Row(step, "SKIPPED", None, "--fail-fast after a failure"))
                 continue
             print(f"Running {step}", flush=True)
-            row = run_suite(step, binary(args.new, "Itaoca"), render_distance, golden, args.hidden, work)
+            row = run_suite(step, binary(args.new, "Itaoca"), render_distance, golden, args.hidden, work,
+                            self_tested)
             failed = failed or row.status == "FAIL"
             rows.append(row)
     else:

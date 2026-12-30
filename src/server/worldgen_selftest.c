@@ -1991,11 +1991,14 @@ static bool CheckReefPlants(SelfTestScratch *Scratch, uint64_t Seed) {
 
 static bool RunChecks(SelfTestScratch *Scratch) {
   enum { PREPARED_SAMPLES = 512 };
-  if (!RunNoiseChecks() || !CheckSplines() ||
-      !CheckShapeModifiers(GetWorldSeed()) || !CheckFluidRows() ||
-      !CheckSpawnOnLand()) {
-    return false;
-  }
+  // Every group runs, so that one failure does not hide the next. Only a failure
+  // of what the later groups are built on ends the run: the coast features, the
+  // prepared noise fields and the sea test column.
+  bool Passed = RunNoiseChecks();
+  Passed = CheckSplines() && Passed;
+  Passed = CheckShapeModifiers(GetWorldSeed()) && Passed;
+  Passed = CheckFluidRows() && Passed;
+  Passed = CheckSpawnOnLand() && Passed;
   if (!CoastFeaturesLoaded()) {
     LogError("WORLDGEN_TEST: FAIL assets/worldgen/coast.json was not accepted, "
              "so the world has plain coasts and no islands");
@@ -2022,42 +2025,45 @@ static bool RunChecks(SelfTestScratch *Scratch) {
     int ColumnX = 0;
     int ColumnZ = 0;
     GetTestColumn(Index, &ColumnX, &ColumnZ);
-    if (!CheckColumn(Scratch, ColumnX, ColumnZ, Seed)) {
-      return false;
-    }
+    Passed = CheckColumn(Scratch, ColumnX, ColumnZ, Seed) && Passed;
   }
 
-  // Rivers first: they do not depend on the structure pass, which some seeds
-  // leave unchecked.
-  if (!CheckRiverPurity(Seed) || !CheckWaterContainment(Scratch, Seed)) {
-    return false;
-  }
-  if (!CheckStructureRegion(Scratch, Seed) ||
-      !CheckFloodRegion(Scratch, Seed) || !CheckFillerRegion(Scratch, Seed) ||
-      !CheckModifierRegions(Scratch, Seed) ||
-      !CheckCornerPlaneReuse(Scratch, Seed) || !CheckWetStamp(Scratch) ||
-      !CheckRootLegs(Scratch, Seed) || !CheckReefPlants(Scratch, Seed)) {
-    return false;
-  }
+  Passed = CheckRiverPurity(Seed) && Passed;
+  Passed = CheckWaterContainment(Scratch, Seed) && Passed;
+  Passed = CheckStructureRegion(Scratch, Seed) && Passed;
+  Passed = CheckFloodRegion(Scratch, Seed) && Passed;
+  Passed = CheckFillerRegion(Scratch, Seed) && Passed;
+  Passed = CheckModifierRegions(Scratch, Seed) && Passed;
+  Passed = CheckCornerPlaneReuse(Scratch, Seed) && Passed;
+  Passed = CheckWetStamp(Scratch) && Passed;
+  Passed = CheckRootLegs(Scratch, Seed) && Passed;
+  Passed = CheckReefPlants(Scratch, Seed) && Passed;
 
+  bool Covered = true;
   for (int Class = 0; Class < CUBE_CLASS_COUNT; Class++) {
     if (Scratch->ClassCounts[Class] == 0) {
       LogError("WORLDGEN_TEST: FAIL no test cube was classified %s, so its "
                "short-circuit went unchecked",
                CLASS_NAMES[Class]);
-      return false;
+      Covered = false;
     }
   }
-  LogInfo("WORLDGEN_TEST: ok every class exercised (AIR=%d SOLID=%d MIXED=%d "
-          "WATER=%d)",
-          Scratch->ClassCounts[CUBE_CLASS_AIR],
-          Scratch->ClassCounts[CUBE_CLASS_SOLID],
-          Scratch->ClassCounts[CUBE_CLASS_MIXED],
-          Scratch->ClassCounts[CUBE_CLASS_WATER]);
+  if (Covered) {
+    LogInfo("WORLDGEN_TEST: ok every class exercised (AIR=%d SOLID=%d MIXED=%d "
+            "WATER=%d)",
+            Scratch->ClassCounts[CUBE_CLASS_AIR],
+            Scratch->ClassCounts[CUBE_CLASS_SOLID],
+            Scratch->ClassCounts[CUBE_CLASS_MIXED],
+            Scratch->ClassCounts[CUBE_CLASS_WATER]);
+  }
 
   if (Scratch->ProbedBlocks == 0) {
     LogError("WORLDGEN_TEST: FAIL no block was probed, so probe equality went "
              "unchecked");
+    Covered = false;
+  }
+  // The totals below speak for all groups, so they hold only if all passed.
+  if (!Passed || !Covered) {
     return false;
   }
   LogInfo("WORLDGEN_TEST: ok density probe equals the generator at %d blocks",

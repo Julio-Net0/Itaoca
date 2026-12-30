@@ -1618,6 +1618,38 @@ static void FreeScratch(LodTestScratch *S) {
   }
 }
 
+// Every test runs, so that one failure does not hide the next; only those that
+// read the real patches need them to have been built.
+static bool RunTests(LodTestScratch *S) {
+  bool Passed = TestVoxelFormat();
+  Passed = TestClasses(&S->Blocks) && Passed;
+  Passed = TestClassPriority(&S->Blocks, S->Grid) && Passed;
+  Passed = TestThinSurface(&S->Blocks, S->Grid) && Passed;
+  Passed = TestCanopy(&S->Blocks, S->Grid) && Passed;
+  Passed = TestTreeBase(&S->Blocks, S->Grid) && Passed;
+  Passed = TestSeaIce(&S->Blocks, S->Grid) && Passed;
+  Passed = TestWoodenStructures(&S->Blocks, S->Grid) && Passed;
+  Passed = TestStorage(S->Grid) && Passed;
+  Passed = TestSyntheticHash(S) && Passed;
+  bool HaveReal = BuildRealPatches(S);
+  Passed = HaveReal && Passed;
+  Passed = (!HaveReal || TestRealOrder(S)) && Passed;
+  Passed = TestUniformFastPath(S) && Passed;
+  Passed = TestFusedSnapshotPath(S) && Passed;
+  Passed = TestLightVoting(&S->Blocks, S->Grid) && Passed;
+  Passed = TestLightPropagation(&S->Blocks, S->Grid) && Passed;
+  Passed = (!HaveReal || TestDeferredEqualsImmediate(S)) && Passed;
+  Passed = (!HaveReal || TestHotSections(S)) && Passed;
+  Passed = TestEditPropagation(&S->Blocks, S->RealBase) && Passed;
+  Passed = (!HaveReal || TestIncrementalEqualsRebuild(S)) && Passed;
+  Passed = (!HaveReal || TestPrecedence(S)) && Passed;
+  Passed = TestClipmap(&S->Blocks) && Passed;
+  Passed = TestHotEviction(&S->Blocks) && Passed;
+  Passed = RunLodGenSelfTest() && Passed;
+  Passed = RunLodCacheSelfTest() && Passed;
+  return Passed;
+}
+
 bool RunLodSelfTest(void) {
   LodDownsampleInit();
   LodTestScratch S = {
@@ -1631,20 +1663,7 @@ bool RunLodSelfTest(void) {
                       "scratch allocation") &&
                 ResolveBlocks(&S.Blocks);
 
-  Passed = Passed && TestVoxelFormat() && TestClasses(&S.Blocks) &&
-           TestClassPriority(&S.Blocks, S.Grid) &&
-           TestThinSurface(&S.Blocks, S.Grid) && TestCanopy(&S.Blocks, S.Grid) &&
-           TestTreeBase(&S.Blocks, S.Grid) && TestSeaIce(&S.Blocks, S.Grid) &&
-           TestWoodenStructures(&S.Blocks, S.Grid) && TestStorage(S.Grid) &&
-           TestSyntheticHash(&S) && BuildRealPatches(&S) && TestRealOrder(&S) &&
-           TestUniformFastPath(&S) && TestFusedSnapshotPath(&S) &&
-           TestLightVoting(&S.Blocks, S.Grid) &&
-           TestLightPropagation(&S.Blocks, S.Grid) &&
-           TestDeferredEqualsImmediate(&S) && TestHotSections(&S) &&
-           TestEditPropagation(&S.Blocks, S.RealBase) &&
-           TestIncrementalEqualsRebuild(&S) && TestPrecedence(&S) &&
-           TestClipmap(&S.Blocks) && TestHotEviction(&S.Blocks) &&
-           RunLodGenSelfTest() && RunLodCacheSelfTest();
+  Passed = Passed && RunTests(&S);
   FreeScratch(&S);
   return Passed;
 }

@@ -1366,15 +1366,18 @@ bool RunLodGenSelfTest(void) {
   for (int Idx = 0; Idx < 4; Idx++) {
     Ready = CollectedInit(&Children[Idx]) && Ready;
   }
-  bool Passed = Check(Ready, "generator scratch allocation") &&
-                TestLatticeTop(Seed, Spawn.X, Spawn.Z) &&
-                TestDeterminism(Scratch, &Work, &Spawn, Seed) &&
-                TestHierarchy(Scratch, &Work, Children, &Spawn, Seed) &&
-                TestSyntheticPrecedence(&Spawn, Seed) &&
-                TestSyntheticCanopies(Scratch, &Work, &Spawn, Seed) &&
-                TestCanopySeam(Scratch, &Work, &Spawn, Seed) &&
-                TestSyntheticLight(Scratch, &Work, &Spawn, Seed) &&
-                TestAgreement(Scratch, &Work, &Spawn, Seed);
+  bool Passed = Check(Ready, "generator scratch allocation");
+  // Every test runs, so that one failure does not hide the next.
+  if (Passed) {
+    Passed = TestLatticeTop(Seed, Spawn.X, Spawn.Z);
+    Passed = TestDeterminism(Scratch, &Work, &Spawn, Seed) && Passed;
+    Passed = TestHierarchy(Scratch, &Work, Children, &Spawn, Seed) && Passed;
+    Passed = TestSyntheticPrecedence(&Spawn, Seed) && Passed;
+    Passed = TestSyntheticCanopies(Scratch, &Work, &Spawn, Seed) && Passed;
+    Passed = TestCanopySeam(Scratch, &Work, &Spawn, Seed) && Passed;
+    Passed = TestSyntheticLight(Scratch, &Work, &Spawn, Seed) && Passed;
+    Passed = TestAgreement(Scratch, &Work, &Spawn, Seed) && Passed;
+  }
   free(Work.Voxels);
   for (int Idx = 0; Idx < 4; Idx++) {
     free(Children[Idx].Voxels);
