@@ -9,6 +9,7 @@
 #include "world/chunk_snapshot.h"
 #include "world/feature.h"
 #include "world/lod/lod_downsample.h"
+#include "world/lod/lod_ingest.h"
 #include "world/lod/lod_section.h"
 #include "world/lod/lod_store.h"
 #include "world/lod/lod_voxel.h"
@@ -1606,6 +1607,67 @@ static bool TestHotEviction(const TestBlocks *B) {
   return Passed;
 }
 
+// A view that shrinks in the frame the centre moves must be applied with the
+// move. Evicting around the old centre first loses sections the fill goes on
+// counting as done, so their parents stay coarse for good.
+static bool TestViewChange(const TestBlocks *B) {
+  // Each change puts the level-Level section Offset sections along x from the
+  // first centre out of range; the second centre is that section's.
+  static const struct {
+    const char *Name;
+    int Render[2];
+    int Distance[2];
+    int Refine[2];
+    int Level;
+    int Offset;
+  } CASES[] = {{"quality", {8, 8}, {512, 512}, {16, 4}, 1, 24},
+               {"LOD distance", {8, 8}, {512, 128}, {16, 16}, 5, 12},
+               {"render distance", {32, 8}, {0, 0}, {8, 8}, 1, 12}};
+  enum { AT_REST, WITH_A_MOVE, UNDONE, VARIANTS };
+  LodPatch8 Stone;
+  FillPatch(&Stone, Solid(B->Stone));
+  bool Passed = true;
+  for (int Idx = 0; Idx < (int)(sizeof(CASES) / sizeof(CASES[0])); Idx++) {
+    int Level = CASES[Idx].Level;
+    int Offset = CASES[Idx].Offset;
+    for (int Variant = AT_REST; Variant < VARIANTS; Variant++) {
+      if (!Check(LodIngestInit(CASES[Idx].Render[0], CASES[Idx].Distance[0],
+                               CASES[Idx].Refine[0]),
+                 "ingestion allocation")) {
+        return false;
+      }
+      LodStore *Store = LodIngestMutableStore();
+      LodIngestUpdate(0, 0, 0, CASES[Idx].Render[0]);
+      bool Written = Check(LodStoreWritePatchDeferred(Store, Level, 2 * Offset, 0, 0,
+                                                      &Stone, LOD_ORIGIN_INGESTED) ==
+                               LOD_WRITE_APPLIED,
+                           "write before a view change");
+      LodIngestSetView(CASES[Idx].Distance[1], CASES[Idx].Refine[1]);
+      int Render = CASES[Idx].Render[1];
+      if (Variant == UNDONE) {
+        LodIngestSetView(CASES[Idx].Distance[0], CASES[Idx].Refine[0]);
+        Render = CASES[Idx].Render[0];
+      }
+      // The chunk of the section, so it is in range of the new centre.
+      int Centre = (Variant == WITH_A_MOVE) ? Offset * (1 << Level) : 0;
+      LodIngestUpdate(Centre, 0, 0, Render);
+      bool Resident = LodStoreFind(Store, Level, Offset, 0, 0) != NULL;
+      bool Right = Written && Resident == (Variant != AT_REST);
+      if (!Right) {
+        LogError("LOD_TEST: FAIL %s change, variant %d: a view change evicts what is "
+                 "out of the new view, and only that",
+                 CASES[Idx].Name, Variant);
+      }
+      Passed = Right && Passed;
+      LodIngestShutdown();
+    }
+  }
+  if (Passed) {
+    Ok("a view change is applied together with the move of the same frame");
+  }
+  return Passed;
+}
+
 // A write is journaled for exactly the sections whose mesh reads what changed:
 // none for sky light, the section alone for an inner voxel, and for a border
 // voxel also the neighbours whose margin holds it. A section that comes back
@@ -1742,6 +1804,7 @@ static bool RunTests(LodTestScratch *S) {
   Passed = (!HaveReal || TestPrecedence(S)) && Passed;
   Passed = TestClipmap(&S->Blocks) && Passed;
   Passed = TestHotEviction(&S->Blocks) && Passed;
+  Passed = TestViewChange(&S->Blocks) && Passed;
   Passed = TestMeshJournal(&S->Blocks) && Passed;
   Passed = RunLodGenSelfTest() && Passed;
   Passed = RunLodCacheSelfTest() && Passed;

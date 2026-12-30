@@ -45,8 +45,9 @@ void LodIngestShutdown(void);
 // Fixed once the workers start, so workers may read it without a lock.
 bool LodIngestEnabled(void);
 
-// Once per frame: re-anchors the clipmap when the load centre crosses into
-// another chunk and resizes level 1 when the render distance changed.
+// Once per frame, before LodFillUpdate: re-anchors the clipmap when the load
+// centre crosses into another chunk and resizes it when the render distance or
+// the LOD view changed.
 void LodIngestUpdate(int ChunkX, int ChunkY, int ChunkZ, int RenderDistance);
 
 // A finished chunk's patch, from its mesh job.
@@ -84,8 +85,9 @@ void LodIngestSetEvictHook(LodEvictHook Hook, void *User);
 // shutdown (nothing when off).
 void LodIngestFlushAll(void);
 
-// The LOD view changed at runtime: the clipmap radii follow it (sections out
-// of the new radii are evicted, to the disk cache when it is on).
+// The LOD view changed at runtime: the clipmap radii follow it at the next
+// LodIngestUpdate (sections out of the new radii are evicted, to the disk cache
+// when it is on).
 void LodIngestSetView(int LodDistance, int RefineFactor);
 
 // The client's store for the disk cache's sweep, main thread only; NULL when

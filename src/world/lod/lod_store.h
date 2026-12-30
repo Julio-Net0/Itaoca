@@ -180,8 +180,11 @@ void LodStoreFree(LodStore *Store);
 // the first call every position is in range.
 void LodStoreSetAnchor(LodStore *Store, int ChunkX, int ChunkY, int ChunkZ);
 
-// Replaces the radii, evicting what falls outside them once anchored.
-void LodStoreSetConfig(LodStore *Store, const LodStoreConfig *Config);
+// Replaces the radii and moves the centre in one step, evicting only what falls
+// outside the new pair: one change after the other would also evict sections
+// the old radii or the old centre leave out.
+void LodStoreSetView(LodStore *Store, const LodStoreConfig *Config, int ChunkX,
+                     int ChunkY, int ChunkZ);
 
 // Everything the store holds, in O(1): what LodStoreGetStats totals.
 size_t LodStoreBytes(const LodStore *Store);

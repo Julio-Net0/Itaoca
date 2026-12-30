@@ -555,11 +555,10 @@ void LodStoreSetAnchor(LodStore *Store, int ChunkX, int ChunkY, int ChunkZ) {
   EvictOutOfRange(Store);
 }
 
-void LodStoreSetConfig(LodStore *Store, const LodStoreConfig *Config) {
+void LodStoreSetView(LodStore *Store, const LodStoreConfig *Config, int ChunkX,
+                     int ChunkY, int ChunkZ) {
   Store->Config = *Config;
-  if (Store->HasAnchor) {
-    EvictOutOfRange(Store);
-  }
+  LodStoreSetAnchor(Store, ChunkX, ChunkY, ChunkZ);
 }
 
 size_t LodStoreBytes(const LodStore *Store) {

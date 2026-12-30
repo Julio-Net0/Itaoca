@@ -53,6 +53,8 @@ typedef struct {
   // The LOD view the clipmap must hold (see ConfigForView).
   int LodDistance;
   int RefineFactor;
+  // The view changed and the clipmap still has the old radii.
+  bool ViewChanged;
   uint64_t IngestedChunks;
   uint64_t UniformChunks;
   uint64_t OutOfRange;
@@ -149,24 +151,27 @@ void LodIngestUpdate(int ChunkX, int ChunkY, int ChunkZ, int RenderDistance) {
   }
   bool Moved = !State->HasAnchor || ChunkX != State->AnchorX ||
                ChunkY != State->AnchorY || ChunkZ != State->AnchorZ;
-  bool Resized = RenderDistance != State->RenderDistance;
+  bool Resized = State->ViewChanged || RenderDistance != State->RenderDistance;
   if (!Moved && !Resized) {
     return;
   }
   PROFILE_BEGIN(IngestStart);
+  // New radii are applied together with the centre: the fill, which runs next,
+  // keeps as done whatever is in range of the pair, so nothing else in range
+  // of it may have been evicted.
   if (Resized) {
     LodStoreConfig Config;
     ConfigForView(RenderDistance, State->LodDistance, State->RefineFactor, &Config);
-    LodStoreSetConfig(&State->Store, &Config);
+    LodStoreSetView(&State->Store, &Config, ChunkX, ChunkY, ChunkZ);
     State->RenderDistance = RenderDistance;
-  }
-  if (Moved) {
+    State->ViewChanged = false;
+  } else {
     LodStoreSetAnchor(&State->Store, ChunkX, ChunkY, ChunkZ);
-    State->HasAnchor = true;
-    State->AnchorX = ChunkX;
-    State->AnchorY = ChunkY;
-    State->AnchorZ = ChunkZ;
   }
+  State->HasAnchor = true;
+  State->AnchorX = ChunkX;
+  State->AnchorY = ChunkY;
+  State->AnchorZ = ChunkZ;
   PROFILE_END(IngestStart, PROFILE_LOD_INGEST);
 }
 
@@ -347,9 +352,7 @@ void LodIngestSetView(int LodDistance, int RefineFactor) {
   }
   State->LodDistance = LodDistance;
   State->RefineFactor = RefineFactor;
-  LodStoreConfig Config;
-  ConfigForView(State->RenderDistance, LodDistance, RefineFactor, &Config);
-  LodStoreSetConfig(&State->Store, &Config);
+  State->ViewChanged = true;
 }
 
 LodStore *LodIngestMutableStore(void) {
