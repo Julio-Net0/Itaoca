@@ -92,19 +92,6 @@ const BiomeParams *GetBiomeParams(void) { return GetParamsPtr(); }
 
 int GetLoadedBiomesCount(void) { return *GetLoadedBiomesCountPtr(); }
 
-// Unloaded slots are included on purpose: GetBiomeDef can fall back to one, and
-// its default subsurface depth is then the one generation uses.
-int GetMaxBiomeSubsurfaceDepth(void) {
-  const BiomeType *Registry = GetBiomeRegistry();
-  int MaxDepth = 0;
-  for (int Idx = 0; Idx < BIOME_REGISTRY_SIZE; Idx++) {
-    if (Registry[Idx].SubsurfaceDepth > MaxDepth) {
-      MaxDepth = Registry[Idx].SubsurfaceDepth;
-    }
-  }
-  return MaxDepth;
-}
-
 // The surface depth band (see BiomeInSurfaceBand), recomputed after loading.
 typedef struct {
   int Low;

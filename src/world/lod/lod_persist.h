@@ -32,7 +32,6 @@ bool LodPersistInit(const char *Directory, uint64_t Seed);
 // After CloseChunkWorker and before the store is freed: writes everything
 // unsaved and logs what it took.
 void LodPersistShutdown(void);
-bool LodPersistEnabled(void);
 
 // Worker side: see LodCacheReadColumn; -1 when the cache is off.
 int LodPersistReadColumn(int Level, int X, int Z, LodCacheEntry *Out,

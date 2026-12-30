@@ -15,7 +15,7 @@
 // and world/terrain_shape is therefore enough to sample the exact biome
 // function the game uses.
 //
-// A biome cell is described at its centre column by seven axes plus depth:
+// A biome cell is described at its centre column by eight axes plus depth:
 // the climate (world/climate.h: temperature, humidity and a sub-biome variant
 // in [0, 1]) and the terrain class scalars of the lattice columns around it
 // (elevation and coast distance in blocks, mountainness in [0, 1], and the
@@ -23,9 +23,9 @@
 // coast distance before islands (SampleContinentCoast: negative on an island
 // that the coast features raised from the sea). Elevation is the terrain
 // before landform modifiers and rivers, the height the modifiers' own weights
-// read, so a landform and its biome agree. Depth is PreliminaryFloor - Y:
-// below the lowest level terrain noise can open, so a positive depth beyond
-// the surface band is cave space, never a cliff face.
+// read, so a landform and its biome agree. Depth is GetPreliminaryFloor - Y,
+// measured from the lowest level terrain noise can open, so a positive depth
+// beyond the surface band is cave space, never a cliff face.
 //
 // Selection filters biomes by depth range, then picks the one whose declared
 // axis ranges lie nearest the cell's axes (weighted squared gap). A sub-biome
@@ -232,10 +232,6 @@ void LoadAllBiomeDefinitions(const char *DirectoryPath);
 const BiomeType *GetBiomeDef(int BiomeId);
 const BiomeParams *GetBiomeParams(void);
 int GetLoadedBiomesCount(void);
-
-// Deepest subsurface layer any biome slot declares. Terrain classification uses
-// it to prove a cube lies entirely below every biome's palette layers.
-int GetMaxBiomeSubsurfaceDepth(void);
 
 // Centre coordinate of the biome cell containing Coord (any axis).
 int BiomeCellCenter(int Coord);

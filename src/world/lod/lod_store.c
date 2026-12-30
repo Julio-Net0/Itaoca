@@ -255,7 +255,7 @@ void LodStoreFree(LodStore *Store) {
   *Store = (LodStore){0};
 }
 
-size_t LodStoreScratchBytes(void) {
+static size_t LodStoreScratchBytes(void) {
   return sizeof(LodStoreScratch) + LodEncodeScratchBytes();
 }
 

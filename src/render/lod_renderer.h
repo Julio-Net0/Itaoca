@@ -36,9 +36,10 @@ int LodRendererRefineFactor(void);
 
 // The 1:1 coverage of chunk columns. A column cuts the LOD away only once it is
 // whole: every chunk the world created in it has resolved and some hold
-// terrain. Expect: the world created the chunk. SetChunkCovered: it resolved,
-// meshed or without a mesh, with terrain (Covered) or without. Forget: it left
-// the world.
+// terrain. It then stays cut while chunks are added, until its terrain empties
+// or its top terrain chunk leaves. Expect: the world created the chunk.
+// SetChunkCovered: it resolved, meshed or without a mesh, with terrain
+// (Covered) or without. Forget: it left the world.
 void LodRendererExpectChunk(int ChunkX, int ChunkY, int ChunkZ);
 void LodRendererSetChunkCovered(int ChunkX, int ChunkY, int ChunkZ, bool Covered);
 void LodRendererForgetChunk(int ChunkX, int ChunkY, int ChunkZ);

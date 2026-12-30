@@ -308,6 +308,27 @@ unsigned char SnapshotLocalBiome(const ChunkSnapshot *Snap, int LocalX,
 
 #ifdef ITAOCA_SNAPSHOT_VERIFY
 
+// Biome id of an absolute cell, returning Fallback where the owning chunk was
+// not loaded — matching GetBiomeCellFromWorld.
+static unsigned char SnapshotBiomeCell(const ChunkSnapshot *Snap, int CellX,
+                                       int CellY, int CellZ,
+                                       unsigned char Fallback) {
+  int Ox = CellX -
+           ((Snap->ChunkX * BIOME_CELLS_PER_CHUNK) - SNAPSHOT_BIOME_MARGIN);
+  int Oy = CellY - (Snap->ChunkY * BIOME_CELLS_PER_CHUNK);
+  int Oz = CellZ -
+           ((Snap->ChunkZ * BIOME_CELLS_PER_CHUNK) - SNAPSHOT_BIOME_MARGIN);
+
+  if (Ox < 0 || Ox >= SNAPSHOT_BIOME_SPAN_XZ || Oy < 0 ||
+      Oy >= SNAPSHOT_BIOME_SPAN_Y || Oz < 0 || Oz >= SNAPSHOT_BIOME_SPAN_XZ) {
+    return Fallback;
+  }
+  if (Snap->BiomeCellPresent[Ox][Oy][Oz] == 0) {
+    return Fallback;
+  }
+  return Snap->BiomeCells[Ox][Oy][Oz];
+}
+
 enum {
   VERIFY_MAX_REPORTED = 8
 };
@@ -427,21 +448,3 @@ int VerifyChunkSnapshot(World *WorldVal, const Chunk *ChunkVal,
 }
 
 #endif
-
-unsigned char SnapshotBiomeCell(const ChunkSnapshot *Snap, int CellX, int CellY,
-                                int CellZ, unsigned char Fallback) {
-  int Ox = CellX -
-           ((Snap->ChunkX * BIOME_CELLS_PER_CHUNK) - SNAPSHOT_BIOME_MARGIN);
-  int Oy = CellY - (Snap->ChunkY * BIOME_CELLS_PER_CHUNK);
-  int Oz = CellZ -
-           ((Snap->ChunkZ * BIOME_CELLS_PER_CHUNK) - SNAPSHOT_BIOME_MARGIN);
-
-  if (Ox < 0 || Ox >= SNAPSHOT_BIOME_SPAN_XZ || Oy < 0 ||
-      Oy >= SNAPSHOT_BIOME_SPAN_Y || Oz < 0 || Oz >= SNAPSHOT_BIOME_SPAN_XZ) {
-    return Fallback;
-  }
-  if (Snap->BiomeCellPresent[Ox][Oy][Oz] == 0) {
-    return Fallback;
-  }
-  return Snap->BiomeCells[Ox][Oy][Oz];
-}

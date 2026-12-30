@@ -492,8 +492,6 @@ bool LodPersistInit(const char *Directory, uint64_t Seed) {
   return true;
 }
 
-bool LodPersistEnabled(void) { return GetPersistState()->Enabled; }
-
 int LodPersistReadColumn(int Level, int X, int Z, LodCacheEntry *Out,
                          int Capacity, bool *Generated) {
   PersistState *State = GetPersistState();

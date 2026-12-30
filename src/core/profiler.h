@@ -104,9 +104,6 @@ const char *GetProfileScopeName(ProfileScope Scope);
 // and must be excluded from the frame-remainder arithmetic.
 bool IsProfileScopeWorkerSide(ProfileScope Scope);
 
-// True when the scope measures CPU work rather than GPU/swap presentation wait.
-bool IsProfileScopeCpuBound(ProfileScope Scope);
-
 // True when the scope runs inside another scope and breaks down part of its
 // time. Such a scope must not be added to its parent when summing a frame.
 bool IsProfileScopeNested(ProfileScope Scope);

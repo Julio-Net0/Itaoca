@@ -215,7 +215,7 @@ const ShapeModifier *GetShapeModifier(int Index) {
 // Weights
 // ---------------------------------------------------------------------------
 
-float ModifierAxisRamp(const ModifierAxis *Axis, float Value) {
+static float ModifierAxisRamp(const ModifierAxis *Axis, float Value) {
   if (!Axis->Declared || (Value >= Axis->Min && Value <= Axis->Max)) {
     return 1.0F;
   }
@@ -235,7 +235,10 @@ float ShapeModifierWeightOf(const ShapeModifier *Modifier,
   return Weight;
 }
 
-float ModifierMarginRamp(const ShapeModifier *Modifier, float SelectionMargin) {
+// Biome part of the weight: 0 at or outside the biome's border, rising
+// linearly to 1 once its selection margin reaches Margin.
+static float ModifierMarginRamp(const ShapeModifier *Modifier,
+                                float SelectionMargin) {
   return fminf(1.0F, fmaxf(0.0F, SelectionMargin / Modifier->Margin));
 }
 

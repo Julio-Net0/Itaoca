@@ -494,9 +494,3 @@ void LodDownsampleUniformChunk(
     }
   }
 }
-
-void LodDownsampleSection(const LodSection *Section, LodPatch8 *Out) {
-  LodVoxel In[LOD_SECTION_VOLUME];
-  LodSectionDecode(Section, In);
-  LodDownsampleVoxels(In, Out);
-}

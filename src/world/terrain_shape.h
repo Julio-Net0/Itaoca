@@ -151,11 +151,6 @@ int GetPreliminarySurface(int GlobalX, int GlobalZ, uint64_t Seed);
 // so biome depth is measured from here.
 int GetPreliminaryFloor(int GlobalX, int GlobalZ, uint64_t Seed);
 
-// The water level field at a lattice column, the value EvaluateColumnShape
-// stores in WaterLevel. Separate from the shape so readers that need only the
-// water do not pay for the splines.
-float EvaluateWaterLevel(int LatticeX, int LatticeZ, uint64_t Seed);
-
 // The water level of a block column: the same rule as the column cache, from
 // the four lattice corners around it. Every 1:1, probe, spawn, feature and
 // far LOD reader of water goes through this or the cached copy.

@@ -87,11 +87,6 @@ NoiseGrad NoiseGradSampleLayer(const NoiseGradLayer *Layer, int64_t X,
 NoiseGrad NoiseGradSample(const NoiseGradNoise *Noise, int64_t X, int64_t Z,
                           double OffsetX, double OffsetZ);
 
-// One octave of unit-period simplex noise at an exact lattice position; the
-// building block the layers sum. Exposed for the self-test.
-NoiseGrad NoiseGradSimplex(const NoiseGradOctave *Octave, int64_t X, int64_t Z,
-                           double OffsetX, double OffsetZ);
-
 // floor() for |Value| < 2^63. Baseline x86-64 has no SSE4.1 round
 // instruction, so libm floor would be a call; truncation plus a fix-up is
 // exact and inline.

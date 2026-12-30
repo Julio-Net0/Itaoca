@@ -234,8 +234,6 @@ void LoadRelief(const char *FilePath) {
   LogInfo("RELIEF: relief loaded from %s", FilePath);
 }
 
-bool ReliefLoaded(void) { return GetReliefState()->Loaded; }
-
 static float Clamp01(float Value) { return fminf(fmaxf(Value, 0.0F), 1.0F); }
 
 static float SmoothStep(float Low, float High, float Value) {

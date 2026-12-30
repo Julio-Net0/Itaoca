@@ -85,7 +85,7 @@ static int FindBlockTexture(const char *Truncated) {
   return -1;
 }
 
-int RegisterBlockTexture(const char *Name) {
+static int RegisterBlockTexture(const char *Name) {
   if (Name == NULL || Name[0] == '\0') {
     return 0;
   }
@@ -316,7 +316,7 @@ int GetBlockIdByName(const char *Name) {
   return -1;
 }
 
-bool ParseBlockFile(const char *FilePath) {
+static bool ParseBlockFile(const char *FilePath) {
   char *FileContent = ReadTextFile(FilePath);
   if (FileContent == (void*)0) {
     fprintf(stderr, "BLOCK_SYSTEM: Failed to read file: %s\n", FilePath);

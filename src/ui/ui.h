@@ -125,17 +125,10 @@ bool UiBuildAtlas(void);
 void UiSetGuiScaleSetting(int Setting);
 int UiGetGuiScaleSetting(void);
 
-// Largest integer scale at which the screen is still at least 320x240 GUI
-// units, capped by the setting when it is not automatic.
-int UiComputeGuiScale(int ScreenWidth, int ScreenHeight, int Setting);
-
 void UiBeginFrame(UiContext *Ctx, int ScreenWidth, int ScreenHeight,
                   const UiPointer *PointerPixels);
 void UiEndFrame(UiContext *Ctx);
 
-// Restricts everything emitted after it to Rect (GUI units) until
-// UiClearScissor.
-void UiSetScissor(UiContext *Ctx, UiRect Rect);
 void UiClearScissor(UiContext *Ctx);
 
 void UiFillRect(UiContext *Ctx, UiRect Rect, Color8 Color);

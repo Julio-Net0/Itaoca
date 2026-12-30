@@ -25,13 +25,10 @@
 #include <string.h>
 #include <math.h>
 
-#define CHUNK_CLOSE_DISTANCE_FACTOR 2.0F
-
 // Sized to what the 16-bit shared index buffer can address.
 #define MAX_MESH_VERTICES CHUNK_MAX_VERTICES
 
 #define CHUNK_SPHERE_RADIUS 14.0F
-#define FRUSTUM_DOT_THRESHOLD 0.4F
 
 // A worker's scratch: the mesher's buffers and the face-visibility flood
 // fill, both reused for every chunk the worker builds.
@@ -61,6 +58,13 @@ static LodPatch8 **LodJobPatchSlot(void) {
   return &Patches;
 }
 
+static void RendererFreeMesherSlots(void) {
+  MesherSlots *Slots = GetMesherSlots();
+  free(Slots->States);
+  Slots->States = (MesherState *)0;
+  Slots->Count = 0;
+}
+
 int RendererInitMesherSlots(int Count) {
   MesherSlots *Slots = GetMesherSlots();
   RendererFreeMesherSlots();
@@ -75,13 +79,6 @@ int RendererInitMesherSlots(int Count) {
     }
   }
   return 0;
-}
-
-void RendererFreeMesherSlots(void) {
-  MesherSlots *Slots = GetMesherSlots();
-  free(Slots->States);
-  Slots->States = (MesherState *)0;
-  Slots->Count = 0;
 }
 
 static MesherState *GetMesherStateSlot(int Slot) {
@@ -963,7 +960,7 @@ void RendererGetMeshVertexTotals(MeshVertexTotals *Out) {
     Out->Translucent = Set->VertexTotals[MESH_TARGET_TRANSLUCENT];
 }
 
-void UnloadChunkMesh(Chunk *ChunkVal) {
+static void UnloadChunkMesh(Chunk *ChunkVal) {
     // Unknown until a new result is committed. Every path that replaces a mesh,
     // evicts a slot or empties a chunk passes through here, so a slot never
     // keeps the connectivity of whatever occupied it before.

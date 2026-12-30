@@ -72,9 +72,6 @@ void LodDownsampleUniformChunk(
 
 void LodPatchFill(LodPatch8 *Out, LodVoxel Value);
 
-// Level L -> L+1.
-void LodDownsampleSection(const LodSection *Section, LodPatch8 *Out);
-
 // The rule itself, on canonical voxels indexed like a section.
 void LodDownsampleVoxels(const LodVoxel In[LOD_SECTION_VOLUME], LodPatch8 *Out);
 

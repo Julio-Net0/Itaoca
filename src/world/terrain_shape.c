@@ -1127,7 +1127,10 @@ static ColumnShape EvaluateColumnShapeFresh(int LatticeX, int LatticeZ,
   return Shape;
 }
 
-float EvaluateWaterLevel(int LatticeX, int LatticeZ, uint64_t Seed) {
+// The water level field at a lattice column, the value EvaluateColumnShape
+// stores in WaterLevel. Separate from the shape so readers that need only the
+// water do not pay for the splines.
+static float EvaluateWaterLevel(int LatticeX, int LatticeZ, uint64_t Seed) {
   RiverColumn River = SampleRiverColumnAt(LatticeX, LatticeZ, Seed);
   return WaterOfRiver(&River);
 }

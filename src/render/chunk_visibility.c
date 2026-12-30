@@ -64,14 +64,9 @@ bool IsBlockOpaqueForVisibility(BlockID Id) {
   return (Id < BLOCK_REGISTRY_SIZE) && GetOpaqueTable()[Id];
 }
 
-FaceVisibility FacePairBit(ChunkFace A, ChunkFace B) {
+static FaceVisibility FacePairBit(ChunkFace A, ChunkFace B) {
   int Index = PAIR_INDEX[A][B];
   return (Index < 0) ? FACE_VIS_UNKNOWN : (FaceVisibility)(1U << (unsigned)Index);
-}
-
-bool FaceVisConnects(FaceVisibility Vis, ChunkFace A, ChunkFace B) {
-  if ((Vis & FACE_VIS_KNOWN) == 0 || A == B) { return true; }
-  return (Vis & FacePairBit(A, B)) != 0;
 }
 
 // Endpoints of each pair bit, the inverse of PAIR_INDEX.

@@ -28,7 +28,6 @@ enum {
 
 // Sized to what the 16-bit shared index buffer can address (65532 vertices =
 // 16383 four-vertex quads).
-#define MAX_MESH_QUADS CHUNK_MAX_QUADS
 #define MAX_MESH_VERTICES CHUNK_MAX_VERTICES
 
 // Emitting past the buffer would wrap the 16-bit indices and produce garbage

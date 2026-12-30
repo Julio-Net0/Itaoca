@@ -85,17 +85,10 @@ void LoadShapeModifiers(const char *FilePath);
 int GetShapeModifierCount(void);
 const ShapeModifier *GetShapeModifier(int Index);
 
-// 1 inside [Min, Max], linear to 0 across Fade outside it, 0 beyond.
-float ModifierAxisRamp(const ModifierAxis *Axis, float Value);
-
 // Axis-range part of Modifier's weight for a climate (axes in
 // ModifierAxisIndex order); the biome margin part is not included.
 float ShapeModifierWeightOf(const ShapeModifier *Modifier,
                             const float Climate[SHAPE_MODIFIER_AXES]);
-
-// Biome part of the weight: 0 at or outside the biome's border, rising
-// linearly to 1 once its selection margin reaches Margin.
-float ModifierMarginRamp(const ShapeModifier *Modifier, float SelectionMargin);
 
 // Weight of loaded modifier Index at column (X, Z): the bilinear blend of its
 // weights at the four surrounding weight-lattice points, exactly what the

@@ -116,7 +116,9 @@ void UiSetGuiScaleSetting(int Setting) {
 
 int UiGetGuiScaleSetting(void) { return *GetGuiScaleSetting(); }
 
-int UiComputeGuiScale(int ScreenWidth, int ScreenHeight, int Setting) {
+// Largest integer scale at which the screen is still at least 320x240 GUI
+// units, capped by the setting when it is not automatic.
+static int UiComputeGuiScale(int ScreenWidth, int ScreenHeight, int Setting) {
   int Scale = 1;
   while ((ScreenWidth / (Scale + 1)) >= GUI_MIN_WIDTH &&
          (ScreenHeight / (Scale + 1)) >= GUI_MIN_HEIGHT) {
@@ -155,7 +157,9 @@ void UiEndFrame(UiContext *Ctx) {
   PlatformSetCursorShape(Ctx->CursorShape);
 }
 
-void UiSetScissor(UiContext *Ctx, UiRect Rect) {
+// Restricts everything emitted after it to Rect (GUI units) until
+// UiClearScissor.
+static void UiSetScissor(UiContext *Ctx, UiRect Rect) {
   Ctx->Scissor = (UiScissor){Rect.X * Ctx->Scale, Rect.Y * Ctx->Scale,
                              Rect.W * Ctx->Scale, Rect.H * Ctx->Scale};
 }

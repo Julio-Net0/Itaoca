@@ -673,7 +673,7 @@ void PrintLaunchHelp(const char *ProgramName) {
       "  --cpu-slowdown <factor>        Simulate slower CPU (%.1f..%.1f)\n"
       "  --ram-limit <MB>               Cap process committed memory\n"
       "  --gl-tier <0|1|2>              Force render tier\n"
-      "  --gl-max <3.3|4.1|4.3>         Cap OpenGL context version\n"
+      "  --gl-max <3.3|4.3>             Cap OpenGL context version\n"
       "  --lod <on|off>                 Enable/disable LOD pipeline\n"
       "  --lod-distance <chunks>        LOD view distance (%d..%d)\n"
       "  --lod-quality <low|medium|high> LOD quality preset\n"

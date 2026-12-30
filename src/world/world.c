@@ -141,10 +141,6 @@ DenseBlockBuffer *WorldAcquireDenseBuffer(World *WorldVal) {
   return DensePoolAcquire(&WorldVal->DensePool);
 }
 
-void WorldReleaseDenseBuffer(World *WorldVal, DenseBlockBuffer *Buffer) {
-  DensePoolRelease(&WorldVal->DensePool, Buffer);
-}
-
 void WorldGetDensePoolStats(World *WorldVal, DensePoolStats *Out) {
   DensePoolGetStats(&WorldVal->DensePool, Out);
 }
@@ -926,7 +922,7 @@ Chunk* GetChunkFromWorld(World *WorldVal, int ChunkX, int ChunkY, int ChunkZ){
   return (Chunk *)0;
 }
 
-Chunk* GetChunkAtPos(World *WorldVal, Vec3 Pos){
+static Chunk* GetChunkAtPos(World *WorldVal, Vec3 Pos){
   int ChunkX = (int)__builtin_floorf(Pos.x / CHUNK_SIZE);
   int ChunkY = (int)__builtin_floorf(Pos.y / CHUNK_SIZE);
   int ChunkZ = (int)__builtin_floorf(Pos.z / CHUNK_SIZE);
@@ -1048,10 +1044,6 @@ int WorldNextMeshCandidate(const World *WorldVal, int Slot) {
   return -1;
 }
 
-int WorldMeshCandidateCount(const World *WorldVal) {
-  return WorldVal->CandidateCount;
-}
-
 // Buckets are distances from the load centre, so they go stale when it moves.
 // Recomputed here, once per centre change, rather than sorted every frame.
 static void RebucketMeshCandidates(World *WorldVal, int CenterX, int CenterY,
@@ -1104,7 +1096,7 @@ void WorldMarkChunkDirty(World *WorldVal, Chunk *ChunkVal) {
 // and tint samples the neighbouring biome cells. Every chunk whose mesh a
 // change can reach therefore has to be marked, or one meshed while an edge or
 // corner neighbour was missing keeps that stale shading forever.
-void UpdateNeighborsDirtyFlag(World *WorldVal, int Cx, int Cy, int Cz){
+static void UpdateNeighborsDirtyFlag(World *WorldVal, int Cx, int Cy, int Cz){
   for (int Dx = -1; Dx <= 1; Dx++) {
     for (int Dy = -1; Dy <= 1; Dy++) {
       for (int Dz = -1; Dz <= 1; Dz++) {

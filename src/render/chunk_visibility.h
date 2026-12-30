@@ -65,11 +65,6 @@ static inline ChunkFace OppositeChunkFace(ChunkFace Face) {
   return (ChunkFace)((int)Face ^ 1);
 }
 
-FaceVisibility FacePairBit(ChunkFace A, ChunkFace B);
-
-// True when A and B are connected, or when Vis was never computed.
-bool FaceVisConnects(FaceVisibility Vis, ChunkFace A, ChunkFace B);
-
 // Faces a chunk can be left through when entered through any face in
 // EntryMask (one bit per ChunkFace). Never-analysed chunks connect everything.
 unsigned FaceVisExits(FaceVisibility Vis, unsigned EntryMask);

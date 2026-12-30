@@ -191,8 +191,6 @@ int WorldActiveChunkCount(const World *WorldVal);
 // Leases a dense block buffer in O(1). Returns NULL when the pool is exhausted.
 // The buffer's contents are unspecified; the caller fills every cell.
 DenseBlockBuffer *WorldAcquireDenseBuffer(World *WorldVal);
-// Returns a buffer obtained from WorldAcquireDenseBuffer to the pool in O(1).
-void WorldReleaseDenseBuffer(World *WorldVal, DenseBlockBuffer *Buffer);
 void WorldGetDensePoolStats(World *WorldVal, DensePoolStats *Out);
 
 typedef struct {
@@ -208,7 +206,6 @@ typedef struct {
 void WorldGetChunkStorageCounts(const World *WorldVal, ChunkStorageCounts *Out);
 
 void UpdateWorld(World *WorldVal, Vec3 PlayerPos, int RenderDist);
-void UpdateNeighborsDirtyFlag(World *WorldVal, int Cx, int Cy, int Cz);
 
 // Marks one chunk for remeshing (NULL is ignored), the way an edit does.
 void WorldMarkChunkDirty(World *WorldVal, Chunk *ChunkVal);
@@ -242,7 +239,6 @@ int WorldNextMeshCandidate(const World *WorldVal, int Slot);
 // Drops a slot from the candidate set; a no-op for a slot outside it. Callers
 // remove a chunk only once it is neither dirty nor meshing.
 void WorldRemoveMeshCandidate(World *WorldVal, int Slot);
-int WorldMeshCandidateCount(const World *WorldVal);
 int GetBlockIDFromWorld(World *WorldVal, Vec3 GlobalPos);
 
 // Biome id of a global biome cell (cell C spans blocks [C*BIOME_CELL_SIZE ..
@@ -256,7 +252,6 @@ void SetBlockInWorld(World *WorldVal, Vec3 GlobalPos, BlockID BlockId);
 // a player reaches what is under them, also with the eye inside.
 RaycastResult RayCastToWorld(World *WorldVal, Vec3 RayOrigin, Vec3 RayDir, float MaxDistance);
 Chunk *GetChunkFromWorld(World *WorldVal, int ChunkX, int ChunkY, int ChunkZ);
-Chunk *GetChunkAtPos(World *WorldVal, Vec3 Pos);
 bool AreNeighborsGenerated(World *WorldVal, Chunk *ChunkVal);
 
 // True when every chunk position within RenderDist around Center exists and

@@ -118,8 +118,10 @@ void RenderGetViewProjection(float OutMatrix[RENDER_MATRIX_ELEMENTS]);
 // Far clip plane of the 1:1 chunk projection, in blocks along the view axis.
 float RenderGetNearFarPlane(void);
 
-// Frame lifecycle. 3D content is drawn between BeginFrame and End3D; 2D content
-// (deferred HUD layer) between End3D and EndFrame.
+// Frame lifecycle. The world and its debug lines are drawn between BeginFrame
+// and End3D, which flushes the queued lines and turns the depth test off; the
+// UI draw list (RenderSubmitUI) goes between End3D and EndFrame, which
+// presents.
 void RenderBeginFrame(RenderCamera Camera);
 void RenderEnd3D(void);
 void RenderEndFrame(void);

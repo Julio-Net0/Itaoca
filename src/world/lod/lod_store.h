@@ -179,7 +179,6 @@ void LodStoreSetConfig(LodStore *Store, const LodStoreConfig *Config);
 
 // Everything the store holds, in O(1): what LodStoreGetStats totals.
 size_t LodStoreBytes(const LodStore *Store);
-size_t LodStoreScratchBytes(void);
 
 bool LodStoreInRange(const LodStore *Store, int Level, int X, int Y, int Z);
 

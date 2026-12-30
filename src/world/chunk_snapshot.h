@@ -102,11 +102,6 @@ unsigned SnapshotSkyLightAt(const ChunkSnapshot *Snap, int LocalX, int LocalY,
 unsigned char SnapshotLocalBiome(const ChunkSnapshot *Snap, int LocalX,
                                  int LocalY, int LocalZ);
 
-// Biome id of an absolute cell, returning Fallback where the owning chunk was
-// not loaded — matching GetBiomeCellFromWorld.
-unsigned char SnapshotBiomeCell(const ChunkSnapshot *Snap, int CellX, int CellY,
-                                int CellZ, unsigned char Fallback);
-
 #ifdef ITAOCA_SNAPSHOT_VERIFY
 // Compare every cell the snapshot holds against the live lookup it replaced,
 // returning the number of mismatches and logging the first few.

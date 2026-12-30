@@ -25,7 +25,6 @@ void CloseRenderer(void);
 // Returns how many slots were allocated, at most Count; fewer only when memory
 // ran out, in which case only that many workers may be started.
 int RendererInitMesherSlots(int Count);
-void RendererFreeMesherSlots(void);
 
 // The mesher scratch of the worker running in MesherSlot, for the LOD
 // renderer's section mesh jobs: a worker runs one job at a time, chunk or
@@ -98,7 +97,6 @@ int RendererCountFreeMeshJobs(void);
 // because a chunk stops being dirty the moment its job is queued, long before
 // the mesh it produces reaches the GPU.
 bool RendererHasPendingMeshWork(void);
-void UnloadChunkMesh(Chunk *ChunkVal);
 
 // Binds the renderer's per-slot chunk bookkeeping to the world's slot array.
 // Call once after InitWorld.

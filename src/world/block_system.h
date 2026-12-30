@@ -100,7 +100,6 @@ BlockType *GetBlockRegistry(void);
 
 void InitBlockRegistry(void);
 void LoadAllBlockDefinitions(const char *DirectoryPath);
-bool ParseBlockFile(const char *FilePath);
 BlockType *GetBlockDef(int Id);
 int GetBlockIdByName(const char *Name);
 int GetLoadedBlocksCount(void);
@@ -111,7 +110,6 @@ BlockID BlockSubmergedFluid(BlockID Id);
 // map the same names to the same ids, so data stored by block id (the LOD disk
 // cache) can tell when it no longer means the same blocks.
 uint64_t GetBlockRegistryHash(void);
-int RegisterBlockTexture(const char *Name);
 int GetBlockTextureCount(void);
 const char *GetBlockTextureName(int Index);
 // Slot -> texture layer table with OVERLAY_SLOT_COUNT entries. Entry 0 and

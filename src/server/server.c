@@ -204,7 +204,9 @@ bool ServerSendChunkToClient(ServerState *Server, int ChunkX, int ChunkY,
   return Size > 0 && NetSendToClient(Server->Channel, Buf, Size);
 }
 
-void ServerUpdateWorldChunks(World *WorldVal) {
+// Clear TerrainJustGenerated flags and mark neighbour chunks dirty on any
+// chunks the worker threads finished since the last scan.
+static void ServerUpdateWorldChunks(World *WorldVal) {
   PROFILE_BEGIN(EventsStart);
   WorldProcessGenerationEvents(WorldVal);
   PROFILE_END(EventsStart, PROFILE_CHUNK_EVENTS);

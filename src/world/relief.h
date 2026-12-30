@@ -54,8 +54,6 @@ void LoadReliefNoise(const char *FilePath);
 // (no relief), with the reason logged.
 void LoadRelief(const char *FilePath);
 
-bool ReliefLoaded(void);
-
 // The relief macro noise before its soft clip, at a block column: zero along
 // the valley lines, so the river network places its nodes where it is small.
 float SampleReliefMacroNoise(int X, int Z, uint64_t Seed);

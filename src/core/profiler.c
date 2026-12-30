@@ -136,13 +136,6 @@ bool IsProfileScopeWorkerSide(ProfileScope Scope) {
   return SCOPE_IS_WORKER_SIDE[Scope];
 }
 
-bool IsProfileScopeCpuBound(ProfileScope Scope) {
-  if (Scope < 0 || Scope >= PROFILE_SCOPE_COUNT) {
-    return false;
-  }
-  return SCOPE_IS_CPU_BOUND[Scope];
-}
-
 bool IsProfileScopeNested(ProfileScope Scope) {
   if (Scope < 0 || Scope >= PROFILE_SCOPE_COUNT) {
     return false;

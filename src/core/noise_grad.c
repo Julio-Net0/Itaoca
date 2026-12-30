@@ -111,8 +111,10 @@ static void AddCorner(KernelSum *Sum, int64_t I, int64_t J, uint64_t Seed,
   Sum->DySum += (Falloff4 * Gy) - (Slope * Dy);
 }
 
-NoiseGrad NoiseGradSimplex(const NoiseGradOctave *Octave, int64_t X, int64_t Z,
-                           double OffsetX, double OffsetZ) {
+// One octave of unit-period simplex noise at an exact lattice position; the
+// building block the layers sum.
+static NoiseGrad NoiseGradSimplex(const NoiseGradOctave *Octave, int64_t X,
+                                  int64_t Z, double OffsetX, double OffsetZ) {
   int64_t RotA = Octave->RotA;
   int64_t RotB = Octave->RotB;
   const int64_t SKEW_SUM = SKEW_Q + SKEW_P;

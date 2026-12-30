@@ -86,7 +86,8 @@ typedef struct {
   float Corners[DENSITY_CELL_CORNERS];
 } FloodProbeCell;
 
-// Same corners, order, and fractions as the generator's InterpolateCubeFlood.
+// Same lattice, fractions and blend order as the generator's LoadCubeFlood and
+// ApplyFloodBarrier (chunk.c).
 static float ProbeFlood(FloodProbeCell *Cell, int X, int Y, int Z,
                         uint64_t Seed) {
   int X0 = FloorToMultiple(X, CAVE_FLOOD_CELL);

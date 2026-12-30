@@ -104,6 +104,7 @@ cmake --build build
 |---|---|---|
 | `CMAKE_BUILD_TYPE` | `Release` | `Release` is `-O3` plus link-time optimization. `Debug` is `-g` with no optimization and no LTO. |
 | `ITAOCA_PROFILE` | `ON` | Frame profiler: per-subsystem timings in the F3 overlay and the `/profile` command. `OFF` removes it entirely — no timing calls, no storage, nothing left in the binary. |
+| `ITAOCA_SNAPSHOT_VERIFY` | `OFF` | Debug check: compares every cell of every chunk snapshot the mesher takes with the live world lookup, and logs mismatches. Much slower than the meshing it checks. |
 
 `CMAKE_BUILD_TYPE` is defaulted by the project rather than left empty. CMake contributes no optimization flags when it is unset, so an unconfigured tree would compile at GCC's `-O0` default — which for this engine is several times slower and would make any profiling measurement misleading. Building unoptimized is still available, it just has to be asked for:
 
@@ -178,6 +179,36 @@ python scripts/run_gates.py --base path/to/base/build --golden automation_out/go
 ```
 
 `--base` and `--new` (default `build`) are build folders holding `Itaoca.exe`, `ItaocaServer.exe` and `assets/`. It runs the server self-tests of both builds side by side (worldgen and LOD at three seeds, sky light, noise, protocol and load volumes) and requires the same exit codes, the same logs once timing values are masked and a PASS line from every test that exits with 0; at the same time it runs `clang-tidy` on the C files changed against `HEAD` (`--since <ref>` or `--files` to choose), including the `.c` files that include a changed header, and fails on any warning. Then, after one idle machine wait, it runs the golden suite at R8 and R16 against `--golden` and the plain suite at R16, one after another; when the self-tests ran in the same command, the suites are passed `--skip-server` and do not repeat them. The golden runs leave out the `lod_edge` scenario, since they turn the synthetic LOD off; in the plain suite it fails when LOD is not active. Every step runs even after a failure (`--fail-fast` stops early, `--steps` runs a subset), and the summary lists each step's status, its time and the log of each failure. Self-test failures that also fail on `master` are listed by name, seed and messages in `KNOWN_FAILURES` and show as `KNOWN FAIL`; the command fails if one changes its messages, starts passing, or fails differently on the two builds. Logs land in a new folder under the system temp folder (`--out-root` to choose). The exit code is 0 when every step passed and 1 otherwise.
+
+The suite steps run `scripts/run_regression.py`, which can also be run on its own; its `--skip <scenario>` option leaves a scripted scenario out and may be repeated (the Linux CI skips `lod_edge`).
+
+### Game flags
+
+`--help` (or `-h`) prints the launch flags and exits. Besides those in the sections below:
+
+| Flag | Values | Effect |
+|---|---|---|
+| `--seed <N>` | unsigned 64-bit integer | Seed of a new world; a saved world keeps its own. A script run, which saves nothing, uses it in place of its fixed default seed. |
+| `--render-distance <N>` | `2` .. `128` chunks | Initial render distance of the full-detail chunks. Default `8`, or `32` in an interactive run on a device that draws LOD. |
+| `--gl-max <V>` | `3.3`, `4.3` | Caps the OpenGL version that is requested and used, applied before `--gl-tier`. |
+
+The LOD (level of detail) terrain beyond the render distance needs OpenGL 4.3:
+
+| Flag | Default / Values | Effect |
+|---|---|---|
+| `--lod <on\|off>` | `on` | `off` never creates the LOD store or its GPU resources. |
+| `--lod-distance <N>` | `512` (`32` .. `2048`) | Distance in chunks out to which the LOD is generated and drawn. |
+| `--lod-quality <V>` | `medium` (`low`, `medium`, `high`) | How far out each LOD detail level is kept. |
+| `--lod-gen <on\|off>` | `on` | `off` generates no synthetic terrain: the LOD holds only what loaded chunks brought. |
+| `--lod-fog <on\|off>` | `on` | Fog at the edge of the LOD. |
+| `--lod-fog-end <N>` | follows `--lod-distance` (`64` .. `65536`) | Distance in blocks where the fog reaches the sky colour. |
+| `--lod-cache <on\|off>` | `on` | LOD disk cache, used together with the synthetic terrain. |
+| `--lod-cache-dir <path>` | the `lod/` folder of the save | Puts the cache elsewhere, and turns it on for read-only (script) runs too. |
+| `--lod-arena-mb <N>` | `512` (`4` .. `2048`) | Ceiling in MB of the LOD vertex memory on the GPU. |
+| `--lod-cull <on\|off>` | `on` | `off` makes the GPU culling keep every section, for pixel comparisons; it also turns Hi-Z off. |
+| `--lod-hiz <on\|off>` | `on` | Hi-Z occlusion culling of the LOD. |
+| `--lod-indirect-count <on\|off>` | `on` | `off` takes the path for drivers without `ARB_indirect_parameters`, for testing. |
+| `--lod-reversed-z <on\|off>` | `on` | Reversed depth range for the LOD where the driver allows it. |
 
 ### Low-spec simulation
 
