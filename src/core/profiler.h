@@ -170,6 +170,9 @@ void ProfilerQueryFrame(ProfileStats *Out);
 double ProfilerNow(void);
 void ProfilerRecord(ProfileScope Scope, double StartTime);
 void ProfilerEndFrame(void);
+// Takes the time since StartTime off the running frame: for work that only the
+// measuring itself causes, which would otherwise read as a slow frame.
+void ProfilerExclude(double StartTime);
 void ProfilerResetWindow(void);
 void ProfilerQuery(ProfileScope Scope, ProfileStats *Out);
 
@@ -180,6 +183,7 @@ void ProfilerQuery(ProfileScope Scope, ProfileStats *Out);
 // per-call timestamp as a compile-time constant.
 #define PROFILE_BEGIN(Var) double Var = ProfilerNow()
 #define PROFILE_END(Var, Scope) ProfilerRecord((Scope), (Var))
+#define PROFILE_EXCLUDE(Var) ProfilerExclude(Var)
 #define PROFILE_FRAME_END() ProfilerEndFrame()
 
 #else
@@ -189,6 +193,7 @@ void ProfilerQuery(ProfileScope Scope, ProfileStats *Out);
 // and is the only thing that would have referenced it.
 #define PROFILE_BEGIN(Var) ((void)0)
 #define PROFILE_END(Var, Scope) ((void)0)
+#define PROFILE_EXCLUDE(Var) ((void)0)
 #define PROFILE_FRAME_END() ((void)0)
 #define ProfilerResetWindow() ((void)0)
 

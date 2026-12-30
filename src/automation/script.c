@@ -2326,11 +2326,17 @@ void ScriptStep(ChatState *Chat, GameCamera *Camera, Player *PlayerVal,
         return;
       }
       break;
-    case SCRIPT_OP_STATE:
-      if (!ScriptWriteState(&Ctx, Step->Name, Step->Line)) {
+    case SCRIPT_OP_STATE: {
+      // The LOD figures read and hash every section, which takes most of a
+      // second: as long as all the frames a later statement averages over.
+      PROFILE_BEGIN(StateStart);
+      bool Written = ScriptWriteState(&Ctx, Step->Name, Step->Line);
+      PROFILE_EXCLUDE(StateStart);
+      if (!Written) {
         return;
       }
       break;
+    }
     case SCRIPT_OP_WORLDGEN_PREVIEW: {
       char Reason[WORLDGEN_PREVIEW_ERROR_CHARS];
       int CenterX = Step->PreviewX;

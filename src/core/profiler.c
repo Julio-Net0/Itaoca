@@ -296,6 +296,13 @@ void ProfilerEndFrame(void) {
   }
 }
 
+void ProfilerExclude(double StartTime) {
+  ProfilerState *State = GetProfilerState();
+  if (State->LastFrameEndTime > 0.0) {
+    State->LastFrameEndTime += ProfilerNow() - StartTime;
+  }
+}
+
 void ProfilerResetWindow(void) {
   ProfilerState *State = GetProfilerState();
   for (int Scope = 0; Scope < PROFILE_SCOPE_COUNT; Scope++) {
