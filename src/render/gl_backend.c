@@ -15,6 +15,7 @@
 #include "world/block_system.h"
 #include "world/chunk.h"
 #include "world/world.h"
+#include <math.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -56,13 +57,63 @@ static const Color8 COLOR_DEBUG_SOLID_HIT = {0, 121, 241, 255};
 static const Color8 COLOR_DEBUG_SOLID_MISS = {230, 41, 55, 255};
 static const Color8 COLOR_CLEAR = {102, 191, 255, 255};
 
+// A mesh's quads split by the way they face, in the order the mesher emits
+// them, then a segment that is always drawn (cross shapes, and whatever comes
+// out of that order).
+enum {
+  FACE_SEGMENT_UP,
+  FACE_SEGMENT_DOWN,
+  FACE_SEGMENT_EAST,
+  FACE_SEGMENT_WEST,
+  FACE_SEGMENT_SOUTH,
+  FACE_SEGMENT_NORTH,
+  FACE_SEGMENT_ALWAYS,
+  FACE_SEGMENTS
+};
+
+enum {
+  // Where a chunk vertex keeps its normal (ChunkVertex.Word0).
+  CHUNK_NORMAL_SHIFT = 27,
+  CHUNK_NORMAL_VALUES = 8,
+  CHUNK_HALF_SPAN = CHUNK_SIZE / 2,
+  HIGHEST_UNSIGNED_BIT = 31,
+  // A hidden stretch between visible quads is drawn along with them when it is
+  // shorter than this: the vertices saved would not pay for another draw.
+  FACE_MIN_SKIP_QUADS = 64,
+  // At most one segment of each opposite pair is hidden, so a hidden stretch
+  // reaches FACE_MIN_SKIP_QUADS only if one of its segments holds this many.
+  FACE_HIDDEN_AT_MOST = 3,
+  FACE_SPLIT_QUADS =
+      (FACE_MIN_SKIP_QUADS + FACE_HIDDEN_AT_MOST - 1) / FACE_HIDDEN_AT_MOST
+};
+
+enum { MESH_RECORD_BYTES = 32 };
+
 // GPU-only chunk mesh record: where the vertices sit in the mesh arena. No
 // copy is kept in system memory, and no GL object belongs to the mesh alone.
+// Drawing reads one record per mesh in no particular order, so the pool is
+// aligned to the record size and none straddles two cache lines.
 typedef struct {
-  ArenaRun Run;
-  int IndexCount;
-  int VertexCount;
+  // The arena run. PageCount is 0 while the slot is free.
+  int FirstPage;
+  uint16_t Block;
+  uint16_t PageCount;
+  // The low 16 bits of the chunk coordinates, to tell which faces look away
+  // from the camera. Only differences from the camera's chunk are used, which
+  // are right while a mesh is less than 32768 chunks from the camera.
+  uint16_t Chunk[3];
+  // Segment i holds the quads [Edge[i], Edge[i + 1]). Bit i of Present is set
+  // when it holds any, bit i of Large when it holds FACE_SPLIT_QUADS or more.
+  uint16_t Edge[FACE_SEGMENTS + 1];
+  uint8_t Present;
+  uint8_t Large;
 } ChunkGpuMesh;
+
+_Static_assert(sizeof(ChunkGpuMesh) == MESH_RECORD_BYTES, "half a cache line per mesh");
+_Static_assert(ARENA_MAX_BLOCKS <= UINT16_MAX, "Block is 16 bits");
+_Static_assert(CHUNK_MAX_VERTICES / ARENA_PAGE_VERTICES < UINT16_MAX,
+               "PageCount is 16 bits");
+_Static_assert(CHUNK_MAX_QUADS <= UINT16_MAX, "Edge is 16 bits");
 
 typedef struct {
   GLuint Program;
@@ -104,12 +155,15 @@ typedef struct {
 // One chunk mesh added to the pass in progress.
 typedef struct {
   int Block;
-  int FirstPage;
+  GLint BaseVertex;
   GLsizei IndexCount;
 } PassDraw;
 
 enum {
-  PASS_CAPACITY = MAX_ACTIVE_CHUNKS,
+  // Draws a pass may hold beyond one per mesh. Past that, a mesh with a hidden
+  // stretch in the middle is drawn along with it.
+  PASS_SPLIT_CAPACITY = MAX_ACTIVE_CHUNKS / 8,
+  PASS_CAPACITY = MAX_ACTIVE_CHUNKS + PASS_SPLIT_CAPACITY,
   BLOCK_TEXTURE_UNIT = 0,
   PAGE_ORIGIN_TEXTURE_UNIT = 1,
   OPAQUE_DEPTH_TEXTURE_UNIT = 2,
@@ -146,6 +200,8 @@ enum {
 #endif
 
 typedef struct {
+  // First, so that it starts where the state is aligned.
+  ChunkGpuMesh MeshPool[MESH_POOL_CAPACITY];
   GLuint BlockArrayTex;
   // Chunk passes sample the array through a sampler object, so the texture
   // can carry a mip chain for the LOD without changing what near chunks read:
@@ -206,6 +262,11 @@ typedef struct {
   int DepthCopyHeight;
   bool ExactChunkOrder;
   bool PassOrdered;
+  // Whether this pass leaves out the faces that look away from the camera, the
+  // chunk the camera is in, and the draws added beyond one per mesh.
+  bool PassCullsFaces;
+  int CameraChunk[3];
+  int PassSplitCount;
   PassDraw PassDraws[PASS_CAPACITY];
   int PassDrawCount;
   GLsizei SubmitCounts[PASS_CAPACITY];
@@ -237,8 +298,6 @@ typedef struct {
   int DebugSegmentCount;
 
   GLuint ChunkSharedEbo;
-  ChunkGpuMesh MeshPool[MESH_POOL_CAPACITY];
-  bool MeshSlotUsed[MESH_POOL_CAPACITY];
   MeshHandle FreeList[MESH_POOL_CAPACITY];
   int FreeCount;
 
@@ -264,8 +323,11 @@ typedef struct {
 #endif
 } BackendState;
 
+_Static_assert(offsetof(BackendState, MeshPool) % MESH_RECORD_BYTES == 0,
+               "the mesh pool is aligned with the state");
+
 static BackendState *GetBackendState(void) {
-  static BackendState State;
+  static _Alignas(MESH_RECORD_BYTES) BackendState State;
   return &State;
 }
 
@@ -1116,7 +1178,6 @@ void RenderBackendInit(void) {
   State->FreeCount = MESH_POOL_CAPACITY;
   for (int IdxI = 0; IdxI < MESH_POOL_CAPACITY; IdxI++) {
     State->MeshPool[IdxI] = (ChunkGpuMesh){0};
-    State->MeshSlotUsed[IdxI] = false;
     // Fill the free list in reverse so handles are handed out low-first.
     State->FreeList[IdxI] = (MeshHandle)(MESH_POOL_CAPACITY - 1 - IdxI);
   }
@@ -1154,7 +1215,6 @@ void RenderBackendShutdown(void) {
   State->CaptureRequested = false;
   for (int IdxI = 0; IdxI < MESH_POOL_CAPACITY; IdxI++) {
     State->MeshPool[IdxI] = (ChunkGpuMesh){0};
-    State->MeshSlotUsed[IdxI] = false;
   }
   GlLodShutdown();
   ArenaShutdown();
@@ -1215,6 +1275,47 @@ void RenderBackendShutdown(void) {
 // Mesh pool
 // ---------------------------------------------------------------------------
 
+static void MeasureFaceSegments(ChunkGpuMesh *Mesh, const ChunkVertex *Vertices,
+                                int Quads) {
+  // Indexed by the normal a vertex carries; the last two are cross shapes.
+  static const uint8_t SEGMENT_OF_NORMAL[CHUNK_NORMAL_VALUES] = {
+      FACE_SEGMENT_UP,     FACE_SEGMENT_DOWN,  FACE_SEGMENT_WEST,
+      FACE_SEGMENT_EAST,   FACE_SEGMENT_SOUTH, FACE_SEGMENT_NORTH,
+      FACE_SEGMENT_ALWAYS, FACE_SEGMENT_ALWAYS};
+  int Segment = 0;
+  int Quad = 0;
+  for (; Quad < Quads; Quad++) {
+    uint32_t Word = Vertices[(size_t)Quad * CHUNK_VERTICES_PER_QUAD].Word0;
+    int Next = SEGMENT_OF_NORMAL[(Word >> CHUNK_NORMAL_SHIFT) &
+                                 (CHUNK_NORMAL_VALUES - 1U)];
+    if (Next < Segment) {
+      break;
+    }
+    while (Segment < Next) {
+      Mesh->Edge[++Segment] = (uint16_t)Quad;
+    }
+  }
+  while (Segment < FACE_SEGMENT_ALWAYS) {
+    Mesh->Edge[++Segment] = (uint16_t)Quad;
+  }
+  Mesh->Edge[FACE_SEGMENTS] = (uint16_t)Quads;
+  for (unsigned Idx = 0; Idx < FACE_SEGMENTS; Idx++) {
+    int Count = Mesh->Edge[Idx + 1U] - Mesh->Edge[Idx];
+    if (Count > 0) {
+      Mesh->Present |= (uint8_t)(1U << Idx);
+    }
+    if (Count >= FACE_SPLIT_QUADS) {
+      Mesh->Large |= (uint8_t)(1U << Idx);
+    }
+  }
+}
+
+// The chunk, on one axis, that holds a world coordinate: the inverse of a mesh
+// origin, which is its chunk times CHUNK_SIZE less half a block.
+static int ChunkOfCoordinate(float Coordinate) {
+  return (int)floorf((Coordinate + BLOCK_HALF_SIZE) / (float)CHUNK_SIZE);
+}
+
 MeshHandle RenderUploadMesh(const MeshData *Data) {
   BackendState *State = GetBackendState();
   if (Data == NULL || Data->Vertices == NULL || Data->VertexCount <= 0) {
@@ -1239,10 +1340,18 @@ MeshHandle RenderUploadMesh(const MeshData *Data) {
   MeshHandle Handle = State->FreeList[--State->FreeCount];
   int QuadCount = Data->VertexCount / CHUNK_VERTICES_PER_QUAD;
   State->MeshPool[Handle] = (ChunkGpuMesh){
-      .Run = Run,
-      .IndexCount = QuadCount * CHUNK_INDICES_PER_QUAD,
-      .VertexCount = Data->VertexCount};
-  State->MeshSlotUsed[Handle] = true;
+      .FirstPage = Run.FirstPage,
+      .Block = (uint16_t)Run.Block,
+      .PageCount = (uint16_t)Run.PageCount,
+      // Half a chunk in from the origin, so rounding cannot move it.
+      .Chunk = {(uint16_t)ChunkOfCoordinate(Data->Origin.x +
+                                            (float)CHUNK_HALF_SPAN),
+                (uint16_t)ChunkOfCoordinate(Data->Origin.y +
+                                            (float)CHUNK_HALF_SPAN),
+                (uint16_t)ChunkOfCoordinate(Data->Origin.z +
+                                            (float)CHUNK_HALF_SPAN)}};
+  MeasureFaceSegments(&State->MeshPool[Handle],
+                      (const ChunkVertex *)Data->Vertices, QuadCount);
 
   PROFILE_END(UploadStart, PROFILE_MESH_UPLOAD);
   return Handle;
@@ -1253,12 +1362,15 @@ void RenderFreeMesh(MeshHandle Handle) {
   if (Handle == MESH_HANDLE_INVALID || Handle >= (MeshHandle)MESH_POOL_CAPACITY) {
     return;
   }
-  if (!State->MeshSlotUsed[Handle]) {
+  const ChunkGpuMesh *Mesh = &State->MeshPool[Handle];
+  if (Mesh->PageCount == 0U) {
     return;
   }
-  ArenaRelease(State->MeshPool[Handle].Run, State->MeshPool[Handle].VertexCount);
+  ArenaRelease((ArenaRun){.Block = Mesh->Block,
+                          .FirstPage = Mesh->FirstPage,
+                          .PageCount = Mesh->PageCount},
+               Mesh->Edge[FACE_SEGMENTS] * CHUNK_VERTICES_PER_QUAD);
   State->MeshPool[Handle] = (ChunkGpuMesh){0};
-  State->MeshSlotUsed[Handle] = false;
   State->FreeList[State->FreeCount++] = Handle;
 }
 
@@ -1492,19 +1604,19 @@ static void SubmitBlockGroup(const BackendState *State, int Block, int First,
 }
 
 static void StageSubmit(BackendState *State, int Slot, const PassDraw *Draw) {
-  GLint BaseVertex = (GLint)Draw->FirstPage * ARENA_PAGE_VERTICES;
   if (State->Tier == RENDER_TIER_INDIRECT) {
     State->SubmitCommands[Slot] =
         (DrawElementsIndirectCommand){.Count = (GLuint)Draw->IndexCount,
                                       .InstanceCount = 1,
                                       .FirstIndex = 0,
-                                      .BaseVertex = BaseVertex,
+                                      .BaseVertex = Draw->BaseVertex,
                                       .BaseInstance = 0};
     return;
   }
   State->SubmitCounts[Slot] = Draw->IndexCount;
-  State->SubmitBaseVertices[Slot] = BaseVertex;
-  State->SubmitFirstPages[Slot] = Draw->FirstPage;
+  State->SubmitBaseVertices[Slot] = Draw->BaseVertex;
+  // Read only where faces are not culled, so a draw starts on a page.
+  State->SubmitFirstPages[Slot] = Draw->BaseVertex >> ARENA_PAGE_SHIFT;
 }
 
 // Tier 2 reads the pass's draws from GPU memory: all of them are uploaded in
@@ -1585,7 +1697,13 @@ void RenderBeginChunkPass(ChunkPassKind Kind) {
   State->ActiveChunk =
       (Kind == CHUNK_PASS_CUTOUT) ? &State->ChunkCutout : &State->ChunkOpaque;
   State->PassDrawCount = 0;
+  State->PassSplitCount = 0;
   State->PassOrdered = State->InTranslucentPass || State->ExactChunkOrder;
+  // From inside the water back faces are drawn. Without the base vertex in
+  // gl_VertexID a draw is left to start on its mesh's first page.
+  State->PassCullsFaces =
+      !(State->InTranslucentPass && State->Medium.Distance > 0.0F) &&
+      (State->Tier != RENDER_TIER_SINGLE || State->VertexIdIncludesBase);
 
   glUseProgram(State->ActiveChunk->Program);
   glUniformMatrix4fv(State->ActiveChunk->MvpLoc, 1, GL_FALSE, State->Mvp3D);
@@ -1787,23 +1905,79 @@ void RenderGetViewProjection(float OutMatrix[RENDER_MATRIX_ELEMENTS]) {
          sizeof(float) * RENDER_MATRIX_ELEMENTS);
 }
 
+static void AddPassDraw(BackendState *State, const ChunkGpuMesh *Mesh,
+                        int FirstQuad, int EndQuad) {
+  State->PassDraws[State->PassDrawCount++] = (PassDraw){
+      .Block = Mesh->Block,
+      .BaseVertex = ((GLint)Mesh->FirstPage * ARENA_PAGE_VERTICES) +
+                    (FirstQuad * CHUNK_VERTICES_PER_QUAD),
+      .IndexCount = (GLsizei)((EndQuad - FirstQuad) * CHUNK_INDICES_PER_QUAD)};
+}
+
+// The segments whose quads all look away from a camera in the chunk Camera. A
+// quad lies within its chunk's box, so a camera in a chunk further along an
+// axis sees from behind every quad that faces the other way on that axis.
+static unsigned HiddenSegments(const uint16_t Mesh[3], const int Camera[3]) {
+  int East = (int16_t)(Camera[0] - Mesh[0]);
+  int Up = (int16_t)(Camera[1] - Mesh[1]);
+  int South = (int16_t)(Camera[2] - Mesh[2]);
+  return ((unsigned)(Up < 0) << (unsigned)FACE_SEGMENT_UP) |
+         ((unsigned)(Up > 0) << (unsigned)FACE_SEGMENT_DOWN) |
+         ((unsigned)(East < 0) << (unsigned)FACE_SEGMENT_EAST) |
+         ((unsigned)(East > 0) << (unsigned)FACE_SEGMENT_WEST) |
+         ((unsigned)(South < 0) << (unsigned)FACE_SEGMENT_SOUTH) |
+         ((unsigned)(South > 0) << (unsigned)FACE_SEGMENT_NORTH);
+}
+
+// Adds a mesh without its hidden segments, in mesh order, which the blended
+// pass relies on. Hidden quads at either end are trimmed off the draw; those
+// between visible ones split it only when there are enough of them.
+static void AddVisibleDraws(BackendState *State, const ChunkGpuMesh *Mesh) {
+  unsigned Visible =
+      Mesh->Present & ~HiddenSegments(Mesh->Chunk, State->CameraChunk);
+  if (Visible == 0U) {
+    return;
+  }
+  int First = __builtin_ctz(Visible);
+  int Last = HIGHEST_UNSIGNED_BIT - __builtin_clz(Visible);
+  int Start = Mesh->Edge[First];
+  unsigned Holes = Mesh->Present & ~Visible & ((1U << (unsigned)Last) - 1U) &
+                   (~0U << (unsigned)First);
+  // Without a large segment among them, no stretch is long enough to skip.
+  if ((Holes & Mesh->Large) != 0U) {
+    do {
+      int Hole = __builtin_ctz(Holes);
+      int Resume = __builtin_ctz(Visible & (~0U << (unsigned)Hole));
+      if (Mesh->Edge[Resume] - Mesh->Edge[Hole] >= FACE_MIN_SKIP_QUADS &&
+          State->PassSplitCount < PASS_SPLIT_CAPACITY) {
+        AddPassDraw(State, Mesh, Start, Mesh->Edge[Hole]);
+        Start = Mesh->Edge[Resume];
+        State->PassSplitCount++;
+      }
+      Holes &= ~0U << (unsigned)Resume;
+    } while (Holes != 0U);
+  }
+  AddPassDraw(State, Mesh, Start, Mesh->Edge[Last + 1]);
+}
+
 void RenderDrawMesh(MeshHandle Handle) {
   BackendState *State = GetBackendState();
   if (Handle == MESH_HANDLE_INVALID || Handle >= (MeshHandle)MESH_POOL_CAPACITY) {
     return;
   }
-  if (!State->MeshSlotUsed[Handle] || State->ActiveChunk == NULL ||
-      State->PassDrawCount >= PASS_CAPACITY) {
+  if (State->ActiveChunk == NULL || State->PassDrawCount >= PASS_CAPACITY) {
     return;
   }
   const ChunkGpuMesh *MeshVal = &State->MeshPool[Handle];
-  if (MeshVal->IndexCount <= 0) {
+  // A free slot and a mesh without quads have no segment.
+  if (MeshVal->Present == 0U) {
     return;
   }
-  State->PassDraws[State->PassDrawCount++] = (PassDraw){
-      .Block = MeshVal->Run.Block,
-      .FirstPage = MeshVal->Run.FirstPage,
-      .IndexCount = (GLsizei)MeshVal->IndexCount};
+  if (State->PassCullsFaces) {
+    AddVisibleDraws(State, MeshVal);
+  } else {
+    AddPassDraw(State, MeshVal, 0, MeshVal->Edge[FACE_SEGMENTS]);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1837,6 +2011,9 @@ void RenderBeginFrame(RenderCamera Camera) {
   GlMat4ToColumnMajor(GlMat4ScreenProjection(ScreenWidth, ScreenHeight),
                       State->Mvp2D);
   State->FrameCamera = Camera;
+  State->CameraChunk[0] = ChunkOfCoordinate(Camera.Position.x);
+  State->CameraChunk[1] = ChunkOfCoordinate(Camera.Position.y);
+  State->CameraChunk[2] = ChunkOfCoordinate(Camera.Position.z);
   State->FrameWidth = Width;
   State->FrameHeight = Height;
 

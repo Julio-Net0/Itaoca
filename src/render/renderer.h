@@ -131,7 +131,8 @@ int GetLastRenderedChunkCount(void);
 // reached the open sky above the loaded columns. HorizonActive is set when such a
 // sky fallback ran the horizon sweep instead, and HorizonCulled is how many of
 // the Visible chunks it rejected. SubmittedVertices sums every mesh
-// the passes actually drew -- a machine-independent proxy for GPU load.
+// the passes drew -- a machine-independent proxy for GPU load. It counts whole
+// meshes: the faces the backend leaves out, as they look away, are included.
 typedef struct {
   int Renderable;
   int Columns;
