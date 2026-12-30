@@ -51,18 +51,23 @@ typedef struct {
   bool HasCanopy;
 } PrefabCanopy;
 
-// One block column of a tree as level-1 LOD voxels (two blocks high), any
-// block in one filling it: bit N is N voxels above the one holding the anchor's
-// cell. Index 0 is for an anchor cell on an even block row, 1 for an odd one.
-// Voxels the ground under the anchor reaches into are left out: they stay
-// ground. So are the blocks above the last row, which registering warns about.
-enum { PREFAB_CROWN_ROWS = 32 };
+// One voxel column of a tree as the LOD shows it at level 1 (2x2x2 blocks),
+// standing alone and thinned by the rule of world/lod/lod_canopy.h: bit N is N
+// voxels above the one holding the anchor's cell, X and Z count voxels from it
+// in the prefab's own axes. Voxels the ground under the anchor reaches into are
+// left out: they stay ground. So are the blocks above the last row, which
+// registering warns about.
+enum {
+  PREFAB_CROWN_ROWS = 32,
+  // How the anchor's cell can lie in its voxel: one bit per axis.
+  PREFAB_CROWN_PHASES = 8
+};
 
 typedef struct {
-  uint32_t Leaves[2];
-  uint32_t Wood[2];
-  // A cell of the column, for PrefabCellOffset.
-  int Cell;
+  uint32_t Leaves;
+  uint32_t Wood;
+  int8_t X;
+  int8_t Z;
 } PrefabCrownColumn;
 
 // Compiled, renderer-free prefab: dimensions plus a flat heap array of occupied
@@ -102,9 +107,10 @@ typedef struct Prefab {
   // Deepest root leg (PrefabCell RootDepth); 0 without "rootBlocks".
   int RootDepth;
   PrefabCanopy Canopy;
-  // The block columns of a prefab with a canopy; NULL without one.
+  // The voxel columns of a prefab with a canopy, NULL without one: those of
+  // phase P (PrefabCrownPhase) from CrownStart[P] up to CrownStart[P + 1].
   PrefabCrownColumn *Crown;
-  int CrownCount;
+  int CrownStart[PREFAB_CROWN_PHASES + 1];
 } Prefab;
 
 // Empties the registry and frees every prefab, replaced ones included: only
@@ -157,9 +163,13 @@ void StampPrefabIntoChunk(struct Chunk *ChunkVal, const Prefab *PrefabVal,
 void PrefabCellOffset(const Prefab *PrefabVal, int Index, int Orientation,
                       int *OutDx, int *OutDy, int *OutDz);
 
-// The same for column Index of its Crown, without the height.
-void PrefabCrownOffset(const Prefab *PrefabVal, int Index, int Orientation,
-                       int *OutDx, int *OutDz);
+// The phase of the Crown of a prefab whose anchor cell lies at world block
+// (AnchorX, AnchorY, AnchorZ) under Orientation.
+int PrefabCrownPhase(int Orientation, int AnchorX, int AnchorY, int AnchorZ);
+
+// Level-1 voxels from the anchor's to a column of that phase, under Orientation.
+void PrefabCrownOffset(const PrefabCrownColumn *Column, int Orientation, int *OutDx,
+                       int *OutDz);
 
 // Whether a prefab may be anchored on ground whose top is Surface under a
 // column whose water level is WaterLevel.

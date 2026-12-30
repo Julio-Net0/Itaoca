@@ -287,11 +287,11 @@ static void ResolveColumns(LodGenScratch *S, int Level, int OriginX,
 //
 //   - Levels 1-3: every grid candidate whose canopy reaches the section is
 //     rolled like the structure pass rolls it, anchored on the nearest
-//     terrain-top sample, and the prefab's own leaf and trunk columns
-//     (PrefabCrownColumn), turned the way the pass turns them, are stamped at
-//     level 1. The grid is then halved up to the section's level by the rule
-//     the downsample applies to real trees (lod_canopy.h), which decides where
-//     a leaf takes the top voxel's place too.
+//     terrain-top sample, and the prefab's own leaf and trunk voxels of level
+//     1 (PrefabCrownColumn), turned the way the pass turns them, are stamped.
+//     The grid is then halved up to the section's level by the rule the
+//     downsample applies to real trees (lod_canopy.h), which decides where a
+//     leaf takes the top voxel's place too.
 //   - Levels 4+: a canopy is no taller than a voxel, so instead of standing a
 //     leaf voxel over the ground (a tower 16-128 blocks tall) the top voxel
 //     itself turns to leaves, with the chance a level-3 voxel over the same
@@ -328,39 +328,41 @@ static int MaxCanopyRadius(void) {
   return Radius;
 }
 
-// Stamps the blocks of one tree, anchored on the terrain top Base at column
-// (WorldX, WorldZ), into the section's level-1 columns, and names its blocks in
-// the voxel columns it reaches: the first tree's, or that of the tree standing
-// in the column.
+// Stamps the level-1 shape of one tree, anchored on the terrain top Base at
+// column (WorldX, WorldZ), into the section's level-1 columns, and names its
+// blocks in the voxel columns it reaches: the first tree's, or that of the tree
+// standing in the column.
 static void StampCanopy(LodGenScratch *S, int Level, int OriginX, int OriginZ,
                         int WorldX, int WorldZ, int Base, const Prefab *Tree,
                         int Orientation, unsigned Biome) {
-  int Width = LOD_SECTION_SIZE << Level;
+  int Span = LodCrownSpan(Level);
   int Finer = Level - 1;
   int Anchor = Base + 1;
-  int Odd = Anchor & 1;
   int LowRow = LodFloorShift(Anchor, 1);
+  int Phase = PrefabCrownPhase(Orientation, WorldX, Anchor, WorldZ);
+  int HomeX = LodFloorShift(WorldX, 1) - LodFloorShift(OriginX, 1);
+  int HomeZ = LodFloorShift(WorldZ, 1) - LodFloorShift(OriginZ, 1);
   LodVoxel Leaf = LodCanonicalVoxel(Tree->Canopy.CanopyBlock, Biome);
   LodVoxel Trunk = LodCanonicalVoxel(Tree->Canopy.TrunkBlock, Biome);
-  for (int Idx = 0; Idx < Tree->CrownCount; Idx++) {
+  for (int Idx = Tree->CrownStart[Phase]; Idx < Tree->CrownStart[Phase + 1]; Idx++) {
     const PrefabCrownColumn *Column = &Tree->Crown[Idx];
     int Dx = 0;
     int Dz = 0;
-    PrefabCrownOffset(Tree, Idx, Orientation, &Dx, &Dz);
-    int X = WorldX + Dx - OriginX;
-    int Z = WorldZ + Dz - OriginZ;
-    if (X < 0 || X >= Width || Z < 0 || Z >= Width) {
+    PrefabCrownOffset(Column, Orientation, &Dx, &Dz);
+    int X = HomeX + Dx;
+    int Z = HomeZ + Dz;
+    if (X < 0 || X >= Span || Z < 0 || Z >= Span) {
       continue;
     }
-    int I = X >> Level;
-    int K = Z >> Level;
+    int I = X >> Finer;
+    int K = Z >> Finer;
     int Up = LowRow - (S->Crowns.BaseRow[I][K] * (1 << Finer));
     if (Up <= -PREFAB_CROWN_ROWS || Up >= CANOPY_MASK_BITS) {
       continue;
     }
-    uint64_t Leaves = Column->Leaves[Odd];
-    uint64_t Wood = Column->Wood[Odd];
-    LodCrownColumn *Out = &S->Crowns.Columns[X >> 1][Z >> 1];
+    uint64_t Leaves = Column->Leaves;
+    uint64_t Wood = Column->Wood;
+    LodCrownColumn *Out = &S->Crowns.Columns[X][Z];
     Out->Leaves |= (Up >= 0) ? Leaves << (unsigned)Up : Leaves >> (unsigned)-Up;
     Out->Wood |= (Up >= 0) ? Wood << (unsigned)Up : Wood >> (unsigned)-Up;
     ColumnInfo *Info = &S->Info[I][K];
@@ -643,7 +645,7 @@ static void RaiseCanopies(LodGenScratch *S, int Level, int OriginX, int OriginZ,
       Info->CanopyMask = Crown->Leaves >> 1U;
       Info->TrunkMask = (Crown->Wood & ~Crown->Leaves) >> 1U;
       Info->CanopyTop =
-          LodCanopyThinned(Level) && (Crown->Leaves & 1U) != 0U && Column->Top >= Column->Water;
+          Level > 1 && (Crown->Leaves & 1U) != 0U && Column->Top >= Column->Water;
     }
   }
 }

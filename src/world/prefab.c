@@ -2,6 +2,7 @@
 #include "world/block_system.h"
 #include "world/cave_fields.h"
 #include "world/chunk.h"
+#include "world/lod/lod_canopy.h"
 #include "world/world.h"
 #include "third_party/cJSON.h"
 #include "core/fileio.h"
@@ -392,52 +393,140 @@ static PrefabCanopy MeasureCanopy(const Prefab *PrefabVal) {
   return Out;
 }
 
+enum {
+  PHASE_ODD_X = 1,
+  PHASE_ODD_Z = 2,
+  PHASE_ODD_Y = 4,
+  // Level-1 voxels per axis a prefab can touch around its anchor's.
+  CROWN_SPAN = MAX_PREFAB_FOOTPRINT + 2,
+  // Rank of a voxel its own leaves keep, above any count of them.
+  CROWN_HELD_RANK = 9
+};
+
+// Blocks of one tree in each level-1 voxel around its anchor's.
+typedef struct {
+  uint8_t Leaves[CROWN_SPAN][CROWN_SPAN][PREFAB_CROWN_ROWS];
+  uint8_t Wood[CROWN_SPAN][CROWN_SPAN][PREFAB_CROWN_ROWS];
+  uint8_t Rank[CROWN_SPAN][CROWN_SPAN][PREFAB_CROWN_ROWS];
+} CrownVoxels;
+
+// Counts the tree's blocks for one phase; false when some lie above the last
+// row.
+static bool CountCrown(const Prefab *Fresh, int Phase, CrownVoxels *Out) {
+  int AnchorX = 0;
+  int AnchorY = 0;
+  int AnchorZ = 0;
+  PrefabAnchor(Fresh, &AnchorX, &AnchorY, &AnchorZ);
+  int OddX = ((Phase & PHASE_ODD_X) != 0) ? 1 : 0;
+  int OddY = ((Phase & PHASE_ODD_Y) != 0) ? 1 : 0;
+  int OddZ = ((Phase & PHASE_ODD_Z) != 0) ? 1 : 0;
+  memset(Out, 0, sizeof(*Out));
+  bool Fits = true;
+  for (int Idx = 0; Idx < Fresh->CellCount; Idx++) {
+    PrefabCell Cell = Fresh->Cells[Idx];
+    bool Leaf = IsLeafBlock(Cell.BlockId);
+    int Above = (int)Cell.Y - AnchorY;
+    if ((!Leaf && !IsWoodBlock(Cell.BlockId)) || Above < OddY) {
+      continue;
+    }
+    int Row = (Above + OddY) / 2;
+    if (Row >= PREFAB_CROWN_ROWS) {
+      Fits = false;
+      continue;
+    }
+    // The span is even, so half of it in voxels is a whole number of them.
+    int X = ((int)Cell.X - AnchorX + OddX + CROWN_SPAN) / 2;
+    int Z = ((int)Cell.Z - AnchorZ + OddZ + CROWN_SPAN) / 2;
+    if (Leaf) {
+      Out->Leaves[X][Z][Row]++;
+    } else {
+      Out->Wood[X][Z][Row]++;
+    }
+  }
+  return Fits;
+}
+
+static void RankCrown(CrownVoxels *Voxels) {
+  for (int X = 0; X < CROWN_SPAN; X++) {
+    for (int Z = 0; Z < CROWN_SPAN; Z++) {
+      for (int Row = 0; Row < PREFAB_CROWN_ROWS; Row++) {
+        // One leaf already shows more faces than the single log beside it, and
+        // two show more than any wood they surround.
+        uint8_t Leaves = Voxels->Leaves[X][Z][Row];
+        int Wood = Voxels->Wood[X][Z][Row];
+        int Needed = (Wood == 1) ? 1 : LodCanopyMinMembers(1);
+        Voxels->Rank[X][Z][Row] = (Leaves >= Needed) ? (uint8_t)CROWN_HELD_RANK : Leaves;
+      }
+    }
+  }
+}
+
+// Whether no voxel around this one shows the tree better, the later one on a
+// tie.
+static bool IsCrownPeak(const CrownVoxels *Voxels, int X, int Z, int Row) {
+  int Rank = Voxels->Rank[X][Z][Row];
+  for (int Nx = PrefabClamp(X - 1, 0, X); Nx <= X + 1 && Nx < CROWN_SPAN; Nx++) {
+    for (int Ny = PrefabClamp(Row - 1, 0, Row); Ny <= Row + 1 && Ny < PREFAB_CROWN_ROWS; Ny++) {
+      for (int Nz = PrefabClamp(Z - 1, 0, Z); Nz <= Z + 1 && Nz < CROWN_SPAN; Nz++) {
+        int Other = Voxels->Rank[Nx][Nz][Ny];
+        bool Later = Nx > X || (Nx == X && (Ny > Row || (Ny == Row && Nz > Z)));
+        if (Other > Rank || (Other == Rank && Later)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+static PrefabCrownColumn ThinCrownColumn(const CrownVoxels *Voxels, int X, int Z) {
+  PrefabCrownColumn Out = {.X = (int8_t)(X - (CROWN_SPAN / 2)),
+                           .Z = (int8_t)(Z - (CROWN_SPAN / 2))};
+  for (int Row = 0; Row < PREFAB_CROWN_ROWS; Row++) {
+    uint32_t Bit = (uint32_t)1U << (unsigned)Row;
+    int Rank = Voxels->Rank[X][Z][Row];
+    if (Rank == CROWN_HELD_RANK || (Rank > 0 && IsCrownPeak(Voxels, X, Z, Row))) {
+      Out.Leaves |= Bit;
+    } else if (Voxels->Wood[X][Z][Row] > 0U) {
+      Out.Wood |= Bit;
+    }
+  }
+  return Out;
+}
+
 // Fills Fresh->Crown from its cells; false when out of memory.
 static bool BuildCrown(Prefab *Fresh) {
   if (!Fresh->Canopy.HasCanopy) {
     return true;
   }
-  int AnchorX = 0;
-  int AnchorY = 0;
-  int AnchorZ = 0;
-  PrefabAnchor(Fresh, &AnchorX, &AnchorY, &AnchorZ);
-  int ColumnOf[MAX_PREFAB_FOOTPRINT][MAX_PREFAB_FOOTPRINT];
-  memset(ColumnOf, -1, sizeof(ColumnOf));
-  size_t Capacity = (size_t)MAX_PREFAB_FOOTPRINT * MAX_PREFAB_FOOTPRINT;
+  size_t Capacity = (size_t)PREFAB_CROWN_PHASES * CROWN_SPAN * CROWN_SPAN;
+  CrownVoxels *Voxels = (CrownVoxels *)malloc(sizeof(CrownVoxels));
   PrefabCrownColumn *Crown =
-      (PrefabCrownColumn *)calloc(Capacity, sizeof(PrefabCrownColumn));
-  if (Crown == NULL) {
+      (PrefabCrownColumn *)malloc(sizeof(PrefabCrownColumn) * Capacity);
+  if (Voxels == NULL || Crown == NULL) {
+    free(Voxels);
+    free(Crown);
     return false;
   }
   int Count = 0;
-  bool Cropped = false;
-  for (int Idx = 0; Idx < Fresh->CellCount; Idx++) {
-    PrefabCell Cell = Fresh->Cells[Idx];
-    bool Leaf = IsLeafBlock(Cell.BlockId);
-    if (!Leaf && !IsWoodBlock(Cell.BlockId)) {
-      continue;
-    }
-    int *Slot = &ColumnOf[Cell.X][Cell.Z];
-    if (*Slot < 0) {
-      *Slot = Count;
-      Crown[Count].Cell = Idx;
-      Count++;
-    }
-    for (int Odd = 0; Odd < 2; Odd++) {
-      int Above = (int)Cell.Y - AnchorY;
-      int Row = (Above + Odd) / 2;
-      if (Above < Odd) {
-        continue;
+  bool Fits = true;
+  for (int Phase = 0; Phase < PREFAB_CROWN_PHASES; Phase++) {
+    Fresh->CrownStart[Phase] = Count;
+    Fits = CountCrown(Fresh, Phase, Voxels) && Fits;
+    RankCrown(Voxels);
+    for (int X = 0; X < CROWN_SPAN; X++) {
+      for (int Z = 0; Z < CROWN_SPAN; Z++) {
+        PrefabCrownColumn Column = ThinCrownColumn(Voxels, X, Z);
+        if ((Column.Leaves | Column.Wood) != 0U) {
+          Crown[Count] = Column;
+          Count++;
+        }
       }
-      if (Row >= PREFAB_CROWN_ROWS) {
-        Cropped = true;
-        continue;
-      }
-      uint32_t *Rows = Leaf ? Crown[*Slot].Leaves : Crown[*Slot].Wood;
-      Rows[Odd] |= (uint32_t)1U << (unsigned)Row;
     }
   }
-  if (Cropped) {
+  Fresh->CrownStart[PREFAB_CROWN_PHASES] = Count;
+  free(Voxels);
+  if (!Fits) {
     LogWarn("PREFAB: '%s' is a tree over %d blocks tall, the LOD leaves its top out",
             Fresh->Name, (PREFAB_CROWN_ROWS - 1) * 2);
   }
@@ -448,7 +537,6 @@ static bool BuildCrown(Prefab *Fresh) {
   PrefabCrownColumn *Fitted =
       (PrefabCrownColumn *)realloc(Crown, sizeof(PrefabCrownColumn) * (size_t)Count);
   Fresh->Crown = (Fitted != NULL) ? Fitted : Crown;
-  Fresh->CrownCount = Count;
   return true;
 }
 
@@ -758,11 +846,26 @@ void PrefabCellOffset(const Prefab *PrefabVal, int Index, int Orientation,
   *OutDy = (int)Cell.Y - AnchorY;
 }
 
-void PrefabCrownOffset(const Prefab *PrefabVal, int Index, int Orientation,
-                       int *OutDx, int *OutDz) {
-  int Dy = 0;
-  PrefabCellOffset(PrefabVal, PrefabVal->Crown[Index].Cell, Orientation, OutDx, &Dy,
-                   OutDz);
+// Turning an axis round moves the voxel borders to the other side of the
+// anchor's block, so it changes which half of its voxel that block is.
+int PrefabCrownPhase(int Orientation, int AnchorX, int AnchorY, int AnchorZ) {
+  int XToX = 0;
+  int XToZ = 0;
+  int ZToX = 0;
+  int ZToZ = 0;
+  OrientOffset(Orientation, 1, 0, &XToX, &XToZ);
+  OrientOffset(Orientation, 0, 1, &ZToX, &ZToZ);
+  bool WorldOddX = (AnchorX & 1) != 0;
+  bool WorldOddZ = (AnchorZ & 1) != 0;
+  bool OddX = ((XToX != 0) ? WorldOddX : WorldOddZ) != (XToX + XToZ < 0);
+  bool OddZ = ((ZToX != 0) ? WorldOddX : WorldOddZ) != (ZToX + ZToZ < 0);
+  return (OddX ? PHASE_ODD_X : 0) | (OddZ ? PHASE_ODD_Z : 0) |
+         (((AnchorY & 1) != 0) ? PHASE_ODD_Y : 0);
+}
+
+void PrefabCrownOffset(const PrefabCrownColumn *Column, int Orientation, int *OutDx,
+                       int *OutDz) {
+  OrientOffset(Orientation, Column->X, Column->Z, OutDx, OutDz);
 }
 
 bool PrefabAnchorTakesWater(const Prefab *PrefabVal, int Surface,

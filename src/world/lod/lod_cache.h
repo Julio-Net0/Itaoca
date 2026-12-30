@@ -39,7 +39,8 @@ enum {
   //    sky light engine and from synthetic generation alike.
   // 7: levels 2 and 3 thin tree crowns (lod_canopy.h) and synthetic trees take
   //    their prefabs' own shape, trunk included.
-  LOD_CACHE_FORMAT_VERSION = 7,
+  // 8: level 1 thins them too.
+  LOD_CACHE_FORMAT_VERSION = 8,
   LOD_CACHE_REGION_SHIFT = 3,
   LOD_CACHE_REGION_COLUMNS = 1 << LOD_CACHE_REGION_SHIFT,
   // Sections one column may hold: the world's height range spans 36 level-1

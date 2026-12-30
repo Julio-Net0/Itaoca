@@ -87,7 +87,7 @@ enum {
 // Combined hash of levels 1-3 of the synthetic 2x2x2 chunk block. Changes only
 // when the downsampling rule, the storage hash or the block ids change; update
 // it deliberately in the same change.
-#define LOD_EXPECTED_SYNTHETIC_HASH 0xEA7849872E370605ULL
+#define LOD_EXPECTED_SYNTHETIC_HASH 0x8c96c4851adfab4aULL
 
 #define LCG_MULTIPLIER 6364136223846793005ULL
 #define LCG_INCREMENT 1442695040888963407ULL
@@ -568,7 +568,7 @@ static void SyntheticChunkPatch(const TestBlocks *B, LodVoxel *Grid, int ChunkX,
       }
     }
   }
-  LodDownsampleVoxels(Grid, Out);
+  LodDownsampleSection(Grid, 1, Out);
 }
 
 static void ChunkOfIndex(const int Base[3], int Idx, int Out[3]) {
@@ -735,7 +735,7 @@ static void PatchFromChunk(const Chunk *Source, LodVoxel *Grid, LodPatch8 *Out) 
       }
     }
   }
-  LodDownsampleVoxels(Grid, Out);
+  LodDownsampleSection(Grid, 1, Out);
 }
 
 // Block and biome of every voxel equal; light is left to the light checks.
@@ -926,7 +926,7 @@ static BlockID NoiseBlock(const TestBlocks *B, int X, int Y, int Z) {
 }
 
 // The per-voxel reference: canonical voxels with their own biome, through
-// LodDownsampleVoxels.
+// LodDownsampleSection.
 static void ReferencePatch(const ChunkSnapshot *Snap, LodVoxel *Grid,
                            LodPatch8 *Out) {
   for (int X = 0; X < CHUNK_SIZE; X++) {
@@ -938,7 +938,7 @@ static void ReferencePatch(const ChunkSnapshot *Snap, LodVoxel *Grid,
       }
     }
   }
-  LodDownsampleVoxels(Grid, Out);
+  LodDownsampleSection(Grid, 1, Out);
 }
 
 // Noise sky light over the whole snapshot, margins included.

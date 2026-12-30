@@ -77,7 +77,7 @@ static uint64_t RowsBelow(int Count) {
 // The groups of the four columns at In, whose terrain reaches the finer row
 // Ground.
 static void CountGroup(LodCrownColumn *const In[GROUP_COLUMNS], int Base, int Ground,
-                       int MinMembers, GroupColumn *Out) {
+                       GroupColumn *Out) {
   *Out = (GroupColumn){.Base = Base};
   uint64_t Leaves = In[0]->Leaves | In[1]->Leaves | In[2]->Leaves | In[3]->Leaves;
   uint64_t Wood = In[0]->Wood | In[1]->Wood | In[2]->Wood | In[3]->Wood;
@@ -110,8 +110,7 @@ static void CountGroup(LodCrownColumn *const In[GROUP_COLUMNS], int Base, int Gr
   uint64_t Four = Out->Count[2] | Out->Count[3];
   uint64_t Two = Four | Out->Count[1];
   uint64_t Three = Four | (Out->Count[1] & Out->Count[0]);
-  uint64_t Enough = (MinMembers >= 4) ? Four : Three;
-  uint64_t OnGround = (MinMembers >= 4) ? Three : Two;
+  _Static_assert(LOD_CANOPY_MIN_VOXELS == 3, "the planes below count to three");
   Out->Any = Two | Out->Count[0];
   // Two leaves show more faces than the wood they surround and win the vote,
   // and so do a few over the ground: one less than keeps a group of their own.
@@ -120,8 +119,7 @@ static void CountGroup(LodCrownColumn *const In[GROUP_COLUMNS], int Base, int Gr
   int GroundRow = LodFloorShift(Ground, 1);
   int Land = GroundRow - Base + (((Ground & 1) != 0) ? 1 : 0);
   uint64_t Soil = RowsBelow(GroundRow - Base + 1);
-  Out->Held = ((Enough & ~Out->Wood & ~Soil) | (Two & Out->Wood & ~Soil) | (OnGround & Soil)) &
-              ~RowsBelow(Land);
+  Out->Held = ((Three & ~Soil) | (Two & (Out->Wood | Soil))) & ~RowsBelow(Land);
 }
 
 static int RankAt(const GroupColumn *Column, int Bit) {
@@ -240,8 +238,7 @@ static void ReduceOnce(LodCrownGrid *Grid, int Level, int Groups) {
           int Ground = LodFloorShift(Grid->GroundBlock[I >> Finer][K >> Finer], Level - 1);
           // The section's own base row holds the terrain top by definition.
           Ground = (Finer == 0 && Ground < 2 * BaseRow) ? 2 * BaseRow : Ground;
-          CountGroup(Members, BaseRow * (1 << Finer), Ground, LodCanopyMinMembers(Level),
-                     &Block.At[A][B]);
+          CountGroup(Members, BaseRow * (1 << Finer), Ground, &Block.At[A][B]);
           Any |= Block.At[A][B].Any | Block.At[A][B].Wood;
         }
       }

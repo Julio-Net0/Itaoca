@@ -7,28 +7,34 @@
 #include <stdint.h>
 
 // How trees shrink with the level of detail. "Any member wins", the rule for
-// terrain, makes a lone tree 2.7 times as wide at level 2 and 5 times at level
-// 3. On the levels below a 2x2x2 group whose solid members are all foliage
-// therefore keeps a leaf voxel only when
+// terrain, gives a lone tree 1.5 times its area at level 1, 2.7 times at level 2
+// and 5 times at level 3. On these levels a 2x2x2 group whose solid members are
+// all foliage therefore keeps a leaf voxel only when
 //
-//   - at least LodCanopyMinMembers of them are, about half the group's volume,
-//     which leaves a forest the share of the land its crowns really cover, or
+//   - at least LodCanopyMinMembers of them are, which leaves a forest the
+//     share of the land its crowns really cover, or
 //   - no other group around it, corners included, shows the tree better, so
 //     that a tree never vanishes: it keeps the group holding the most of it,
 //     over wood and terrain in the same group if need be.
 //
 // Wood is never thinned, so crowns stay on their trunks. The neighbours are
 // those inside the 16^3 input the group belongs to, as for the exposure vote.
-// Level 1 keeps every leaf, and from level 4 on the generator tints the ground
-// instead of raising canopies, so the coarser levels keep the plain rule.
+// From level 4 on the generator tints the ground instead of raising canopies,
+// so the coarser levels keep the plain rule.
 //
 // The rule runs in two places that meet on screen: on voxels when real chunks
-// are downsampled (lod_downsample.c), and here on bit masks of whole columns
-// when synthetic terrain stamps its trees (lod_gen.c).
+// are downsampled (lod_downsample.c), and on bit masks of whole columns when
+// synthetic terrain stamps its trees (lod_gen.c): level 1 once per prefab, for
+// the tree standing alone (prefab.c), the coarser levels here.
 
 enum {
-  LOD_CANOPY_THIN_MIN_LEVEL = 2,
+  LOD_CANOPY_THIN_MIN_LEVEL = 1,
   LOD_CANOPY_THIN_MAX_LEVEL = 3,
+  // Leaf members a group needs at level 1, and on the thinned levels above it.
+  // Crowns are airy: at level 1 two leaf blocks in eight already look like the
+  // tree, while a voxel of the coarser levels stands for a denser piece of it.
+  LOD_CANOPY_MIN_BLOCKS = 2,
+  LOD_CANOPY_MIN_VOXELS = 3,
   // Level-1 columns per axis of a section of the coarsest thinned level.
   LOD_CANOPY_GRID = LOD_SECTION_SIZE << (LOD_CANOPY_THIN_MAX_LEVEL - 1)
 };
@@ -37,11 +43,8 @@ static inline bool LodCanopyThinned(int Level) {
   return Level >= LOD_CANOPY_THIN_MIN_LEVEL && Level <= LOD_CANOPY_THIN_MAX_LEVEL;
 }
 
-// Leaf members a group needs on a thinned level. A crown at level 2 is a flat
-// cap one or two voxels high, so half a level-3 group asks more than half of
-// its cover: three members hold the share.
 static inline int LodCanopyMinMembers(int Level) {
-  return (Level == LOD_CANOPY_THIN_MIN_LEVEL) ? 4 : 3;
+  return (Level == LOD_CANOPY_THIN_MIN_LEVEL) ? LOD_CANOPY_MIN_BLOCKS : LOD_CANOPY_MIN_VOXELS;
 }
 
 // The trees over one voxel column: bit N stands for its base row + N.

@@ -4,6 +4,7 @@
 #include "persistence/world_save.h"
 #include "platform/os_time.h"
 #include "world/biome.h"
+#include "world/block_system.h"
 #include "world/chunk.h"
 #include "world/feature.h"
 #include "world/lod/lod_canopy.h"
@@ -528,7 +529,7 @@ static void PatchOfChunk(const Chunk *Source, LodVoxel *Grid, LodPatch8 *Out) {
       }
     }
   }
-  LodDownsampleVoxels(Grid, Out);
+  LodDownsampleSection(Grid, 1, Out);
 }
 
 typedef struct {
@@ -671,7 +672,7 @@ static void CompareColumn(const LodStore *Store, const Collected *Synth, int Lev
       // terrain cannot tell; the comparison with trees judges those columns.
       LodVoxel Over = LOD_VOXEL_AIR;
       (void)CollectedVoxel(Synth, I, Syn + 1, K, &Over);
-      if (IgnoreTrees && LodCanopyThinned(Level) && Diff == 1 &&
+      if (IgnoreTrees && Level > 1 && LodCanopyThinned(Level) && Diff == 1 &&
           VoxelClass(Over) == LOD_CLASS_LEAVES) {
         continue;
       }
@@ -845,11 +846,15 @@ enum {
   LONE_GROUND = 4,
   LONE_ANCHOR = 11,
   LONE_OFFSETS = 8,
+  LONE_ORIENTATIONS = 8,
   // Crowns shading fewer columns than this are drawn as one voxel anyway.
   LONE_MIN_COLUMNS = 32
 };
-// Most a crown's area seen from above may grow at level 2, on average.
-static const double LONE_MAX_GROWTH = 1.6;
+// Most a crown's area seen from above may grow per level, on average.
+static const double LONE_MAX_GROWTH[] = {0.0, 1.35, 1.6};
+// Least agreement of a prefab's own level-1 leaves with the downsampled tree,
+// which differ where a chunk border cuts a crown and on ties.
+static const double LONE_MIN_STAMP_IOU = 97.0;
 
 typedef struct {
   LodVoxel Blocks[OCTANTS][LOD_SECTION_VOLUME];
@@ -863,7 +868,7 @@ static LodVoxel *LoneBlock(LoneWorld *W, int X, int Y, int Z) {
 
 // One tree on flat ground, its cells as the structure pass stamps them.
 static void PlantLoneTree(LoneWorld *W, const Prefab *Tree, int AnchorX, int AnchorZ,
-                          int Ground, LodVoxel Soil) {
+                          int Ground, int Orientation, LodVoxel Soil) {
   for (int X = 0; X < LONE_SPAN; X++) {
     for (int Y = 0; Y < LONE_SPAN; Y++) {
       for (int Z = 0; Z < LONE_SPAN; Z++) {
@@ -875,7 +880,7 @@ static void PlantLoneTree(LoneWorld *W, const Prefab *Tree, int AnchorX, int Anc
     int Dx = 0;
     int Dy = 0;
     int Dz = 0;
-    PrefabCellOffset(Tree, Idx, 0, &Dx, &Dy, &Dz);
+    PrefabCellOffset(Tree, Idx, Orientation, &Dx, &Dy, &Dz);
     int Y = Ground + 1 + Dy;
     if (Y > Ground && Y < LONE_SPAN) {
       *LoneBlock(W, AnchorX + Dx, Y, AnchorZ + Dz) =
@@ -913,8 +918,45 @@ static void PastePatch(LodVoxel Voxels[LOD_SECTION_VOLUME], const LodPatch8 *Pat
   }
 }
 
+typedef struct {
+  int64_t Both;
+  int64_t Either;
+} LeafAgreement;
+
+// Level-1 leaves of the section against those the synthetic generator stamps
+// for the same tree, at and above the anchor's voxel.
+static void CompareLoneStamp(const LodVoxel Voxels[LOD_SECTION_VOLUME], const Prefab *Tree,
+                             int AnchorX, int AnchorY, int AnchorZ, int Orientation,
+                             LeafAgreement *Out) {
+  bool Stamp[LOD_SECTION_VOLUME] = {false};
+  int Phase = PrefabCrownPhase(Orientation, AnchorX, AnchorY, AnchorZ);
+  for (int Idx = Tree->CrownStart[Phase]; Idx < Tree->CrownStart[Phase + 1]; Idx++) {
+    int Dx = 0;
+    int Dz = 0;
+    PrefabCrownOffset(&Tree->Crown[Idx], Orientation, &Dx, &Dz);
+    for (int Row = 0; Row + (AnchorY / 2) < LOD_SECTION_SIZE; Row++) {
+      if (((Tree->Crown[Idx].Leaves >> (unsigned)Row) & 1U) != 0U) {
+        Stamp[LodVoxelIndex((AnchorX / 2) + Dx, (AnchorY / 2) + Row, (AnchorZ / 2) + Dz)] = true;
+      }
+    }
+  }
+  int FirstRow = (AnchorY + 1) / 2;
+  for (int X = 0; X < LOD_SECTION_SIZE; X++) {
+    for (int Y = FirstRow; Y < LOD_SECTION_SIZE; Y++) {
+      for (int Z = 0; Z < LOD_SECTION_SIZE; Z++) {
+        int Idx = LodVoxelIndex(X, Y, Z);
+        bool Real = Voxels[Idx] != LOD_VOXEL_AIR &&
+                    BlockIsFoliage(GetBlockDef(LodVoxelBlock(Voxels[Idx])));
+        Out->Both += (Real && Stamp[Idx]) ? 1 : 0;
+        Out->Either += (Real || Stamp[Idx]) ? 1 : 0;
+      }
+    }
+  }
+}
+
 // Every tree standing alone keeps a leaf on levels 1-3 wherever it stands on
-// the coarse grid, and its crown does not grow past LONE_MAX_GROWTH at level 2.
+// the coarse grid, its crown does not grow past LONE_MAX_GROWTH, and the
+// synthetic generator's level-1 shape of it is the downsampled one.
 static bool TestLoneTrees(void) {
   LoneWorld *W = (LoneWorld *)malloc(sizeof(LoneWorld));
   if (!Check(W != NULL, "lone tree scratch allocation")) {
@@ -923,7 +965,8 @@ static bool TestLoneTrees(void) {
   LodVoxel Soil = LodCanonicalVoxel(TerrainStoneBlockId(), 0);
   bool Passed = true;
   int Trees = 0;
-  double WorstGrowth = 0.0;
+  double WorstGrowth[] = {0.0, 0.0, 0.0};
+  LeafAgreement Agreement = {0};
   for (int Kind = 0; Kind < GetLoadedPrefabsCount(); Kind++) {
     const Prefab *Tree = GetPrefabByIndex(Kind);
     if (!Tree->Canopy.HasCanopy) {
@@ -931,34 +974,41 @@ static bool TestLoneTrees(void) {
     }
     Trees++;
     int Missing = 0;
-    int64_t Shown = 0;
+    int64_t Shown[LOD_CANOPY_THIN_MAX_LEVEL + 1] = {0};
     for (int Offset = 0; Offset < LONE_OFFSETS * LONE_OFFSETS * LONE_OFFSETS; Offset++) {
-      PlantLoneTree(W, Tree, LONE_ANCHOR + (Offset % LONE_OFFSETS),
-                    LONE_ANCHOR + ((Offset / LONE_OFFSETS) % LONE_OFFSETS),
-                    LONE_GROUND - (Offset / (LONE_OFFSETS * LONE_OFFSETS) / 2), Soil);
+      int Rise = Offset / (LONE_OFFSETS * LONE_OFFSETS);
+      int AnchorX = LONE_ANCHOR + (Offset % LONE_OFFSETS);
+      int AnchorZ = LONE_ANCHOR + ((Offset / LONE_OFFSETS) % LONE_OFFSETS);
+      int Ground = LONE_GROUND - (Rise / 2);
+      int Orientation = (AnchorX + AnchorZ + Rise) % LONE_ORIENTATIONS;
+      PlantLoneTree(W, Tree, AnchorX, AnchorZ, Ground, Orientation, Soil);
       LodPatch8 Patch;
       for (int Octant = 0; Octant < OCTANTS; Octant++) {
-        LodDownsampleVoxels(W->Blocks[Octant], &Patch);
+        LodDownsampleSection(W->Blocks[Octant], 1, &Patch);
         PastePatch(W->Section, &Patch, Octant);
       }
-      Missing += (LeafColumns(W->Section) == 0) ? 1 : 0;
-      for (int Level = LOD_CANOPY_THIN_MIN_LEVEL; Level <= LOD_CANOPY_THIN_MAX_LEVEL; Level++) {
-        LodDownsampleSection(W->Section, Level, &Patch);
-        for (int Idx = 0; Idx < LOD_SECTION_VOLUME; Idx++) {
-          W->Section[Idx] = LOD_VOXEL_AIR;
+      CompareLoneStamp(W->Section, Tree, AnchorX, Ground + 1, AnchorZ, Orientation, &Agreement);
+      for (int Level = 1; Level <= LOD_CANOPY_THIN_MAX_LEVEL; Level++) {
+        if (Level > 1) {
+          LodDownsampleSection(W->Section, Level, &Patch);
+          for (int Idx = 0; Idx < LOD_SECTION_VOLUME; Idx++) {
+            W->Section[Idx] = LOD_VOXEL_AIR;
+          }
+          PastePatch(W->Section, &Patch, 0);
         }
-        PastePatch(W->Section, &Patch, 0);
         int Columns = LeafColumns(W->Section);
         Missing += (Columns == 0) ? 1 : 0;
-        Shown += (Level == LOD_CANOPY_THIN_MIN_LEVEL) ? Columns : 0;
+        Shown[Level] += Columns;
       }
     }
-    const int VOXEL_COLUMNS = 1 << (2 * LOD_CANOPY_THIN_MIN_LEVEL);
-    double Growth = (double)(Shown * VOXEL_COLUMNS) /
-                    (LONE_OFFSETS * LONE_OFFSETS * LONE_OFFSETS) /
-                    (double)Tree->Canopy.CanopyColumnsAbove[0];
-    if (Tree->Canopy.CanopyColumnsAbove[0] >= LONE_MIN_COLUMNS) {
-      WorstGrowth = (Growth > WorstGrowth) ? Growth : WorstGrowth;
+    for (int Level = 1; Level <= 2; Level++) {
+      const int VOXEL_COLUMNS = 1 << (2 * Level);
+      double Growth = (double)(Shown[Level] * VOXEL_COLUMNS) /
+                      (LONE_OFFSETS * LONE_OFFSETS * LONE_OFFSETS) /
+                      (double)Tree->Canopy.CanopyColumnsAbove[0];
+      if (Tree->Canopy.CanopyColumnsAbove[0] >= LONE_MIN_COLUMNS) {
+        WorstGrowth[Level] = (Growth > WorstGrowth[Level]) ? Growth : WorstGrowth[Level];
+      }
     }
     char What[CHECK_TEXT_CHARS];
     (void)snprintf(What, sizeof(What), "a lone %s keeps leaves on levels 1-%d (%d lost)",
@@ -967,11 +1017,19 @@ static bool TestLoneTrees(void) {
   }
   free(W);
   Passed = Check(Trees > 0, "a tree prefab is loaded") && Passed;
-  Passed = Check(WorstGrowth <= LONE_MAX_GROWTH, "crowns keep their size at level 2") && Passed;
+  Passed = Check(WorstGrowth[1] <= LONE_MAX_GROWTH[1] && WorstGrowth[2] <= LONE_MAX_GROWTH[2],
+                 "crowns keep their size at levels 1 and 2") &&
+           Passed;
+  double StampIou = Pct(Agreement.Both, Agreement.Either);
+  LogInfo("LOD_TEST: %d lone trees: crowns at most %.2f times their area at level 1 and %.2f "
+          "at level 2, stamped level-1 leaves IoU %.2f%%",
+          Trees, WorstGrowth[1], WorstGrowth[2], StampIou);
+  Passed = Check(StampIou >= LONE_MIN_STAMP_IOU,
+                 "a stamped lone tree is the downsampled one at level 1") &&
+           Passed;
   if (Passed) {
-    LogInfo("LOD_TEST: ok %d lone trees keep leaves on levels 1-%d, crowns at most %.2f "
-            "times their area at level 2",
-            Trees, LOD_CANOPY_THIN_MAX_LEVEL, WorstGrowth);
+    LogInfo("LOD_TEST: ok %d lone trees keep leaves on levels 1-%d, whatever their orientation",
+            Trees, LOD_CANOPY_THIN_MAX_LEVEL);
   }
   return Passed;
 }
