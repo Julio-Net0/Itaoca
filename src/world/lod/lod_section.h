@@ -60,8 +60,8 @@ typedef struct LodSection {
   LodStorageMode Mode;
   LodVoxel Uniform;
   int PaletteCount;
-  // Bumped on every content change; meshing compares it with the revision its
-  // mesh was built from.
+  // Bumped when a voxel changes in bits a mesh reads (LOD_VOXEL_MESH_MASK);
+  // meshing compares it with the revision its mesh was built from.
   uint32_t Revision;
   bool Dirty;
   // Changed since its parent was last rebuilt from it; owned by the store.

@@ -1000,10 +1000,13 @@ static int EvictStale(LodRendererState *State, const LodStore *Store,
   return Freed;
 }
 
+_Static_assert(LOD_MESH_BIOME_MARGIN == VOXEL_LOD_BIOME_MARGIN,
+               "the store journals the biome margin the mesher reads");
+
 // A section's mesh reads the 26 same-level sections around it (their faces,
 // edges and corners fill its margin), so every change the store journals
-// marks the section and those around it that the change reaches for a
-// rebuild (LodJournalEntry.Around).
+// marks for a rebuild the sections whose mesh reads it
+// (LodJournalEntry.Around).
 // True when the store changed since the last call.
 static bool ConsumeJournal(LodRendererState *State, const LodStore *Store) {
   uint64_t Seq = Store->JournalSeq;

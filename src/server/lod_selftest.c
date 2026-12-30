@@ -1606,6 +1606,103 @@ static bool TestHotEviction(const TestBlocks *B) {
   return Passed;
 }
 
+// A write is journaled for exactly the sections whose mesh reads what changed:
+// none for sky light, the section alone for an inner voxel, and for a border
+// voxel also the neighbours whose margin holds it. A section that comes back
+// after an eviction never repeats the revision it had.
+static bool TestMeshJournal(const TestBlocks *B) {
+  // LodJournalEntry.Around bits, named by offset: N -1, O 0, P +1.
+  enum {
+    NNN = 1 << 0, NNO = 1 << 1, NON = 1 << 3, NOO = 1 << 4, NOP = 1 << 5,
+    ONN = 1 << 9, ONO = 1 << 10, OON = 1 << 12, OOO = 1 << 13, OOP = 1 << 14,
+    POO = 1 << 22,
+    BIOME = 2,
+    APART = 8,
+    MIDDLE = 7, LAST = 15,
+    // The biome margin covers the voxels 0 to 5 and 10 to 15.
+    LOW_IN = 5, LOW_OUT = 6, HIGH_OUT = 9, HIGH_IN = 10,
+    DROP = 5
+  };
+  LodVoxel Stone = LodVoxelMake(B->Stone, BIOME);
+  LodVoxel Dirt = LodVoxelMake(B->Dirt, BIOME);
+  LodVoxel OtherBiome = LodVoxelMake(B->Stone, BIOME + 1);
+  struct {
+    const char *What;
+    int Level;
+    int Voxel[3];
+    LodVoxel Value;
+    unsigned Around;
+  } Cases[] = {
+      {"sky light", 1, {0, 0, 0}, LodVoxelWithSkyLight(Stone, 3), 0},
+      {"inner block", 1, {1, LAST - 1, MIDDLE}, Dirt, OOO},
+      {"edge block", 1, {0, MIDDLE, LAST}, Dirt, OOO | NOO | OOP | NOP},
+      {"corner block", 2, {0, 0, 0}, Dirt,
+       OOO | NOO | ONO | OON | NNO | NON | ONN | NNN},
+      {"inner biome", 1, {LOW_OUT, 0, HIGH_OUT}, OtherBiome, OOO},
+      {"margin biome", 1, {LOW_IN, 0, HIGH_IN}, OtherBiome, OOO | NOO | OOP},
+      {"level-2 border biome", 2, {0, 0, 0}, OtherBiome, OOO},
+      {"border water drop", 1, {0, 0, 0}, LodVoxelWithWaterDrop(Stone, DROP), OOO}};
+  LodStoreConfig Config;
+  LodStoreDefaultConfig(&Config);
+  bool Passed = true;
+  for (size_t Case = 0; Case < sizeof(Cases) / sizeof(Cases[0]) && Passed; Case++) {
+    LodStore Store;
+    if (!Check(LodStoreInit(&Store, &Config), "store allocation")) {
+      return false;
+    }
+    LodStoreSetAnchor(&Store, 0, 0, 0);
+    int Level = Cases[Case].Level;
+    const int *Voxel = Cases[Case].Voxel;
+    LodPatch8 Patch;
+    FillPatch(&Patch, Stone);
+    for (int Octant = 0; Octant < TEST_CHUNKS; Octant++) {
+      (void)LodStoreWritePatchDeferred(&Store, Level, Octant & 1, (Octant >> 1) & 1,
+                                       (Octant >> 2) & 1, &Patch, LOD_ORIGIN_INGESTED);
+    }
+    const LodSection *Section = LodStoreFind(&Store, Level, 0, 0, 0);
+    uint64_t Seq = Store.JournalSeq;
+    uint32_t Revision = (Section != NULL) ? Section->Revision : 0U;
+    Patch.Voxels[LodPatchIndex(Voxel[0] % LOD_PATCH_SIZE, Voxel[1] % LOD_PATCH_SIZE,
+                               Voxel[2] % LOD_PATCH_SIZE)] = Cases[Case].Value;
+    LodWriteResult Result = LodStoreWritePatchDeferred(
+        &Store, Level, Voxel[0] / LOD_PATCH_SIZE, Voxel[1] / LOD_PATCH_SIZE,
+        Voxel[2] / LOD_PATCH_SIZE, &Patch, LOD_ORIGIN_INGESTED);
+    uint32_t Bump = (Cases[Case].Around != 0U) ? 1U : 0U;
+    Passed = Check(Section != NULL && Result == LOD_WRITE_APPLIED &&
+                       LodSectionGet(Section, Voxel[0], Voxel[1], Voxel[2]) ==
+                           Cases[Case].Value &&
+                       Section->Revision == Revision + Bump &&
+                       Store.JournalSeq == Seq + Bump &&
+                       (Bump == 0U || Store.Journal[Seq].Around == Cases[Case].Around),
+                   Cases[Case].What);
+
+    // An air section replaces the edge its side neighbours repeat on level 1.
+    FillPatch(&Patch, LOD_VOXEL_AIR);
+    Seq = Store.JournalSeq;
+    (void)LodStoreWritePatchDeferred(&Store, Level, APART, 0, 0, &Patch,
+                                     LOD_ORIGIN_INGESTED);
+    Passed = Passed && Check(Store.JournalSeq == Seq + 1U &&
+                                 Store.Journal[Seq].Around ==
+                                     ((Level == 1) ? (NOO | POO | OON | OOP) : 0U),
+                             "a new air section reaches the biome margins only");
+
+    Revision = (Section != NULL) ? Section->Revision : 0U;
+    LodStoreSetAnchor(&Store, FAR_CHUNK, 0, 0);
+    LodStoreSetAnchor(&Store, 0, 0, 0);
+    FillPatch(&Patch, Stone);
+    (void)LodStoreWritePatchDeferred(&Store, Level, 0, 0, 0, &Patch,
+                                     LOD_ORIGIN_INGESTED);
+    Section = LodStoreFind(&Store, Level, 0, 0, 0);
+    Passed = Passed && Check(Section != NULL && Section->Revision > Revision,
+                             "a section written after its eviction has a new revision");
+    LodStoreFree(&Store);
+  }
+  if (Passed) {
+    Ok("writes are journaled for the sections whose mesh reads the change");
+  }
+  return Passed;
+}
+
 // ---------------------------------------------------------------------------
 
 static void FreeScratch(LodTestScratch *S) {
@@ -1645,6 +1742,7 @@ static bool RunTests(LodTestScratch *S) {
   Passed = (!HaveReal || TestPrecedence(S)) && Passed;
   Passed = TestClipmap(&S->Blocks) && Passed;
   Passed = TestHotEviction(&S->Blocks) && Passed;
+  Passed = TestMeshJournal(&S->Blocks) && Passed;
   Passed = RunLodGenSelfTest() && Passed;
   Passed = RunLodCacheSelfTest() && Passed;
   return Passed;

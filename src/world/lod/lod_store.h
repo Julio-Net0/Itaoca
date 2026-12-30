@@ -59,15 +59,21 @@ typedef struct {
 
 // One change the journal records: the section, and which of the 27 sections
 // around it on its level (bit (Dx + 1) * 9 + (Dy + 1) * 3 + (Dz + 1), itself
-// included) can see it. A section reads only its neighbours' border voxels (a
-// mesh's margin), so a change inside one octant reaches only the sections
-// that octant borders; an eviction or a whole-section write reaches all.
+// included) have a mesh that reads what changed. A mesh reads the blocks of
+// its neighbours' nearest voxels, diagonals included, and on level 1 also the
+// biomes of the LOD_MESH_BIOME_MARGIN nearest layers of its four side
+// neighbours. None when only what the selection reads changed, such as the
+// cells present; a patch write that changes neither is not recorded. An
+// eviction or a whole-section write names all of them.
 typedef struct {
   LodStoreKey Key;
   uint32_t Around;
 } LodJournalEntry;
 
 #define LOD_JOURNAL_AROUND_ALL ((UINT32_C(1) << 27U) - 1U)
+
+// VOXEL_LOD_BIOME_MARGIN of the mesher, which this layer does not include.
+enum { LOD_MESH_BIOME_MARGIN = 6 };
 
 // Called for every evicted section still marked Unsaved, just before the store
 // frees it. The hook may move the content out with LodSectionAdoptContent
@@ -120,7 +126,7 @@ typedef struct {
   int AnchorChunkY;
   int AnchorChunkZ;
   uint64_t Evicted;
-  // Every content change and eviction, as a ring that readers poll: slot
+  // Every change LodJournalEntry describes, as a ring that readers poll: slot
   // Seq & (LOD_JOURNAL_SIZE - 1) holds change number Seq. A reader that fell
   // more than LOD_JOURNAL_SIZE changes behind has lost some and must treat
   // every section as changed.

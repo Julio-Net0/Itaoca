@@ -364,6 +364,10 @@ static LodSection *GetOrCreate(LodStore *Store, int Level, int X, int Y, int Z) 
     return NULL;
   }
   LodSectionInit(Section);
+  // Past every revision an evicted section of the same key had, since each of
+  // its bumps and its eviction were journaled: a mesh built from that one
+  // never passes for this one's.
+  Section->Revision = (uint32_t)Store->JournalSeq;
 
   unsigned Mask = (unsigned)Store->Capacity - 1U;
   unsigned Idx = (unsigned)HashKey(Level, X, Y, Z) & Mask;
@@ -442,26 +446,60 @@ static void JournalChange(LodStore *Store, LodStoreKey Key, uint32_t Around) {
   Store->JournalSeq++;
 }
 
-// The sections (LodJournalEntry.Around) that changes inside the given octants
-// (bit X | Y << 1 | Z << 2) can reach: per axis, the section itself and the
-// neighbour on that octant's side.
-static uint32_t AroundOfOctants(unsigned Octants) {
-  uint32_t Around = 0;
-  for (unsigned Octant = 0; Octant < OCTANT_CELLS; Octant++) {
-    if ((Octants & (1U << Octant)) == 0U) {
-      continue;
-    }
-    int Side[3] = {((Octant & 1U) != 0U) ? 1 : -1, ((Octant & 2U) != 0U) ? 1 : -1,
-                   ((Octant & 4U) != 0U) ? 1 : -1};
-    for (unsigned Pick = 0; Pick < OCTANT_CELLS; Pick++) {
-      int Dx = ((Pick & 1U) != 0U) ? Side[0] : 0;
-      int Dy = ((Pick & 2U) != 0U) ? Side[1] : 0;
-      int Dz = ((Pick & 4U) != 0U) ? Side[2] : 0;
-      Around |= UINT32_C(1) << (unsigned)(((Dx + 1) * AROUND_PLANE) +
-                                          ((Dy + 1) * AROUND_ROW) + (Dz + 1));
+static uint32_t AroundBit(int Dx, int Dy, int Dz) {
+  return UINT32_C(1) << (unsigned)(((Dx + 1) * AROUND_PLANE) +
+                                   ((Dy + 1) * AROUND_ROW) + (Dz + 1));
+}
+
+// The neighbour along one axis whose margin of Margin voxels holds At: -1, 1,
+// or 0 for none.
+static int MarginSide(int At, int Margin) {
+  if (At < Margin) {
+    return -1;
+  }
+  return (At >= LOD_SECTION_SIZE - Margin) ? 1 : 0;
+}
+
+// The sections (LodJournalEntry.Around) whose mesh reads a bit that changed in
+// the voxel at (X, Y, Z).
+static uint32_t AroundOfVoxel(LodVoxel Difference, int Level, int X, int Y, int Z) {
+  if ((Difference & LOD_VOXEL_MESH_MASK) == 0U) {
+    return 0U;
+  }
+  uint32_t Around = AroundBit(0, 0, 0);
+  if ((Difference & LOD_VOXEL_ID_MASK) != 0U) {
+    int Dx = MarginSide(X, 1);
+    int Dy = MarginSide(Y, 1);
+    int Dz = MarginSide(Z, 1);
+    if (Dx != 0 || Dy != 0 || Dz != 0) {
+      Around |= AroundBit(Dx, 0, 0) | AroundBit(0, Dy, 0) | AroundBit(0, 0, Dz) |
+                AroundBit(Dx, Dy, 0) | AroundBit(Dx, 0, Dz) | AroundBit(0, Dy, Dz) |
+                AroundBit(Dx, Dy, Dz);
     }
   }
+  if (Level == 1 && LodVoxelBiome(Difference) != 0U) {
+    Around |= AroundBit(MarginSide(X, LOD_MESH_BIOME_MARGIN), 0, 0) |
+              AroundBit(0, 0, MarginSide(Z, LOD_MESH_BIOME_MARGIN));
+  }
   return Around;
+}
+
+// Records a patch write: for the meshes that read what it changed, and for
+// the selection when the section gained cells.
+static void JournalWrite(LodStore *Store, LodSection *Section, LodStoreKey Key,
+                         uint32_t Around, uint64_t PresentBefore, bool Created) {
+  // On level 1 the side neighbours repeated their own edge's biomes for the
+  // section that was missing.
+  if (Created && Key.Level == 1) {
+    Around |= AroundBit(-1, 0, 0) | AroundBit(1, 0, 0) | AroundBit(0, 0, -1) |
+              AroundBit(0, 0, 1);
+  }
+  if ((Around & AroundBit(0, 0, 0)) != 0U) {
+    Section->Revision++;
+  }
+  if (Around != 0U || Section->PresentCells != PresentBefore) {
+    JournalChange(Store, Key, Around);
+  }
 }
 
 static void EvictOutOfRange(LodStore *Store) {
@@ -699,9 +737,10 @@ static bool UpdateProvenance(LodSection *Section, const OctantWrite *Write) {
 }
 
 // Copies the patch's cells selected by the write into the voxel array.
-// Returns whether any voxel changed; provenance is the caller's.
+// Returns whether any voxel changed and adds the sections whose mesh reads a
+// change to Around; provenance is the caller's.
 static bool ApplyCells(LodVoxel *Voxels, const LodPatch8 *Patch,
-                       const OctantWrite *Write) {
+                       const OctantWrite *Write, int Level, uint32_t *Around) {
   bool Changed = false;
   for (int Local = 0; Local < OCTANT_CELLS; Local++) {
     if ((Write->WriteMask & (1U << (unsigned)Local)) == 0U) {
@@ -716,11 +755,13 @@ static bool ApplyCells(LodVoxel *Voxels, const LodPatch8 *Patch,
           int PatchX = (CellX * LOD_CELL_SIZE) + X;
           int PatchY = (CellY * LOD_CELL_SIZE) + Y;
           int PatchZ = (CellZ * LOD_CELL_SIZE) + Z;
-          int Target = LodVoxelIndex((Write->OctX * LOD_PATCH_SIZE) + PatchX,
-                                     (Write->OctY * LOD_PATCH_SIZE) + PatchY,
-                                     (Write->OctZ * LOD_PATCH_SIZE) + PatchZ);
+          int AtX = (Write->OctX * LOD_PATCH_SIZE) + PatchX;
+          int AtY = (Write->OctY * LOD_PATCH_SIZE) + PatchY;
+          int AtZ = (Write->OctZ * LOD_PATCH_SIZE) + PatchZ;
+          int Target = LodVoxelIndex(AtX, AtY, AtZ);
           LodVoxel Value = Patch->Voxels[LodPatchIndex(PatchX, PatchY, PatchZ)];
           if (Voxels[Target] != Value) {
+            *Around |= AroundOfVoxel(Voxels[Target] ^ Value, Level, AtX, AtY, AtZ);
             Voxels[Target] = Value;
             Changed = true;
           }
@@ -830,10 +871,12 @@ static LodWriteResult WriteLevel(LodStore *Store, int Level, int ChildX,
     return LOD_WRITE_SKIPPED_PRECEDENCE;
   }
 
+  bool Created = Existing == NULL;
   LodSection *Section = GetOrCreate(Store, Level, X, Y, Z);
   if (Section == NULL) {
     return LOD_WRITE_NO_MEMORY;
   }
+  uint64_t PresentBefore = Section->PresentCells;
 
   // A uniform section receiving its own value (air into air, rock into rock,
   // the bulk of any load) keeps its content: only provenance can change, and
@@ -844,6 +887,7 @@ static LodWriteResult WriteLevel(LodStore *Store, int Level, int ChildX,
     if (!UpdateProvenance(Section, &Write)) {
       return LOD_WRITE_UNCHANGED;
     }
+    JournalWrite(Store, Section, Key, 0U, PresentBefore, Created);
     return MarkPending(Store, Section, Key) ? LOD_WRITE_APPLIED
                                             : LOD_WRITE_NO_MEMORY;
   }
@@ -852,12 +896,13 @@ static LodWriteResult WriteLevel(LodStore *Store, int Level, int ChildX,
   // once and, if its content changes, turns hot instead of being re-encoded:
   // compaction happens once, later, however many writes follow.
   bool ContentChanged = false;
+  uint32_t Around = 0;
   LodVoxel *Dense = LodSectionDenseVoxels(Section);
   if (Dense != NULL) {
-    ContentChanged = ApplyCells(Dense, &Scratch->Patch, &Write);
+    ContentChanged = ApplyCells(Dense, &Scratch->Patch, &Write, Level, &Around);
   } else {
     LodSectionDecode(Section, Scratch->Voxels);
-    ContentChanged = ApplyCells(Scratch->Voxels, &Scratch->Patch, &Write);
+    ContentChanged = ApplyCells(Scratch->Voxels, &Scratch->Patch, &Write, Level, &Around);
     if (ContentChanged && !PromoteDense(Store, Section, Scratch->Voxels)) {
       return LOD_WRITE_NO_MEMORY;
     }
@@ -866,12 +911,9 @@ static LodWriteResult WriteLevel(LodStore *Store, int Level, int ChildX,
   if (!ContentChanged && !ProvenanceChanged) {
     return LOD_WRITE_UNCHANGED;
   }
+  JournalWrite(Store, Section, Key, Around, PresentBefore, Created);
   if (ContentChanged) {
-    Section->Revision++;
     Section->Dirty = true;
-    unsigned Octant = (unsigned)Write.OctX | ((unsigned)Write.OctY << 1U) |
-                      ((unsigned)Write.OctZ << 2U);
-    JournalChange(Store, Key, AroundOfOctants(1U << Octant));
     if (!MarkHot(Store, Section, Key)) {
       return LOD_WRITE_NO_MEMORY;
     }
@@ -952,11 +994,13 @@ static void WriteSectionGroup(LodStore *Store, const LodChunkWrite *Writes,
     Out->OutOfRange += Count;
     return;
   }
+  bool Created = LodStoreFind(Store, 1, X, Y, Z) == NULL;
   LodSection *Section = GetOrCreate(Store, 1, X, Y, Z);
   if (Section == NULL) {
     Out->Failed += Count;
     return;
   }
+  uint64_t PresentBefore = Section->PresentCells;
   LodStoreKey Key = {.X = X, .Y = Y, .Z = Z, .Level = 1};
 
   // Real data replaces anything, so no cell is protected; a uniform section
@@ -972,6 +1016,7 @@ static void WriteSectionGroup(LodStore *Store, const LodChunkWrite *Writes,
       OctantWrite Write = RealOctantWrite(&Writes[Idx], X, Y, Z);
       Changed = UpdateProvenance(Section, &Write) || Changed;
     }
+    JournalWrite(Store, Section, Key, 0U, PresentBefore, Created);
   } else {
     LodVoxel *Dense = LodSectionDenseVoxels(Section);
     LodVoxel *Voxels = Dense;
@@ -979,23 +1024,21 @@ static void WriteSectionGroup(LodStore *Store, const LodChunkWrite *Writes,
       Voxels = Store->Scratch->Voxels;
       LodSectionDecode(Section, Voxels);
     }
-    unsigned ChangedOctants = 0;
+    bool ContentChanged = false;
+    uint32_t Around = 0;
     for (int Idx = First; Idx < Last; Idx++) {
       OctantWrite Write = RealOctantWrite(&Writes[Idx], X, Y, Z);
-      if (ApplyCells(Voxels, Writes[Idx].Patch, &Write)) {
-        ChangedOctants |= 1U << ((unsigned)Write.OctX | ((unsigned)Write.OctY << 1U) |
-                                 ((unsigned)Write.OctZ << 2U));
-      }
+      ContentChanged =
+          ApplyCells(Voxels, Writes[Idx].Patch, &Write, 1, &Around) || ContentChanged;
       Changed = UpdateProvenance(Section, &Write) || Changed;
     }
-    if (ChangedOctants != 0U) {
+    JournalWrite(Store, Section, Key, Around, PresentBefore, Created);
+    if (ContentChanged) {
       if (Dense == NULL && !PromoteDense(Store, Section, Voxels)) {
         Out->Failed += Count;
         return;
       }
-      Section->Revision++;
       Section->Dirty = true;
-      JournalChange(Store, Key, AroundOfOctants(ChangedOctants));
       Changed = true;
       if (!MarkHot(Store, Section, Key)) {
         Out->Failed += Count;

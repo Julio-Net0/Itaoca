@@ -67,6 +67,11 @@ static inline LodVoxel LodVoxelMake(BlockID Id, unsigned Biome) {
                       LOD_VOXEL_DEFAULT_BLOCK_LIGHT);
 }
 
+// The bits a section's mesh reads of its own voxels: block, biome and water
+// drop. The sky light only feeds the coarser levels' downsampling.
+#define LOD_VOXEL_MESH_MASK                                                   \
+  (~((LodVoxel)LOD_VOXEL_LIGHT_MASK << LOD_VOXEL_SKY_SHIFT))
+
 #define LOD_VOXEL_AIR                                                         \
   ((LodVoxel)((LodVoxel)LOD_VOXEL_DEFAULT_SKY_LIGHT << LOD_VOXEL_SKY_SHIFT))
 
