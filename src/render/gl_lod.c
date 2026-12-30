@@ -330,6 +330,27 @@ static const void *BufferOffset(size_t Offset) {
   return Converted.Pointer;
 }
 
+// lod.vert's uLeafLayers: one bit per block texture layer, set for leaves,
+// which the LOD shaders give a grain.
+enum {
+  LAYERS_PER_WORD = 32,
+  LEAF_WORDS = MAX_BLOCK_TEXTURES / LAYERS_PER_WORD,
+  LEAF_VECTORS = 32
+};
+_Static_assert(LEAF_WORDS == LEAF_VECTORS * 4, "uLeafLayers holds every layer");
+
+static void UploadLeafLayers(GLuint Program) {
+  GLuint Words[LEAF_WORDS] = {0};
+  int Layers = GetBlockTextureCount();
+  for (int Layer = 0; Layer < Layers && Layer < MAX_BLOCK_TEXTURES; Layer++) {
+    if (strstr(GetBlockTextureName(Layer), "leaves") != NULL) {
+      Words[Layer / LAYERS_PER_WORD] |= 1U << (unsigned)(Layer % LAYERS_PER_WORD);
+    }
+  }
+  glUniform4uiv(glGetUniformLocation(Program, "uLeafLayers"),
+                LEAF_VECTORS, Words);
+}
+
 static LodProgram LoadLodProgram(const char *FragmentPath, const LodFog *Fog,
                                   bool DrawSkirts) {
   LodProgram Result = {0};
@@ -348,6 +369,7 @@ static LodProgram LoadLodProgram(const char *FragmentPath, const LodFog *Fog,
                SIDE_CAP_MAX, GetSideCapTriples());
   glUniform1i(glGetUniformLocation(Result.Program, "uSideCapCount"),
               GetSideCapCount());
+  UploadLeafLayers(Result.Program);
   glUniform1i(glGetUniformLocation(Result.Program, "uFogEnabled"), Fog->Enabled ? 1 : 0);
   glUniform2f(glGetUniformLocation(Result.Program, "uFogRange"), Fog->Start, Fog->End);
   glUniform3fv(glGetUniformLocation(Result.Program, "uFogColor"), 1, Fog->Color);

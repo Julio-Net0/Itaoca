@@ -35,6 +35,8 @@ uniform int uSeaLevel;
 // GetSideCapTriples. Uploaded once with the program.
 uniform ivec3 uSideCapTriples[16];
 uniform int uSideCapCount;
+// One bit per texture layer, set for leaves (see UploadLeafLayers).
+uniform uvec4 uLeafLayers[32];
 
 // In blocks, not voxels, so textures keep the 1:1 world's scale at every
 // level (the sampler repeats).
@@ -63,6 +65,8 @@ out vec3 fragSkirtProbe;
 flat out uint fragSkirt;
 // Camera-relative position of the fragment itself, for the hand-off sphere.
 out vec3 fragRelative;
+// 1 on leaves, which the fragment shader gives a grain.
+flat out uint fragLeaf;
 
 const float PROBE_INSET = 1.0 / 64.0;
 
@@ -126,6 +130,9 @@ void main() {
         float((w1 >> 16u) & 31u) * (1.0 / 31.0)
     );
     fragLayer = float(w1 & 4095u);
+    uint layerIndex = w1 & 4095u;
+    uint leafWord = uLeafLayers[layerIndex >> 7u][(layerIndex >> 5u) & 3u];
+    fragLeaf = (leafWord >> (layerIndex & 31u)) & 1u;
     uint overlaySlot = (w1 >> 12u) & 15u;
     bool waterFace = ((w0 >> 31u) & 1u) != 0u;
     // Water faces carry their surface drop in the overlay slot instead.

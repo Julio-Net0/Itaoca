@@ -31,6 +31,7 @@ uniform vec3 uCameraFrac;
 // Radius of the 1:1 hand-off sphere: past it every fragment is the LOD's.
 uniform float uHandOffRadius;
 in vec3 fragRelative;
+flat in uint fragLeaf;
 
 out vec4 finalColor;
 
@@ -120,6 +121,46 @@ bool CoveredByChunks(vec3 probe) {
     return any(notEqual(words, uvec4(0u)));
 }
 
+// Leaf grain: the pixel noise the chunks get from their nearest-sampled leaf
+// textures, which the LOD's mipmaps average away. A hash of world-locked
+// cells, a quarter block or a power of two of it, picked by the pixel's size
+// in blocks so that a cell stays about two pixels or more; two sizes are
+// blended, so no ring shows where one takes over. It scales the colour around
+// 1, which keeps a surface's mean, and fades out with distance. Other blocks
+// get none: blotches did not look like their fine texture.
+const float GRAIN_STRENGTH = 0.85;
+// Cell size over pixel size in octaves, then the octave of the pixel footprint
+// plus that at which the grain is gone, and how many octaves it fades over.
+const float GRAIN_PIXELS = 2.8;
+const float GRAIN_END = 6.0;
+const float GRAIN_FADE = 4.0;
+
+float GrainHash(ivec3 cell) {
+    uvec3 q = uvec3(cell) * uvec3(1597334673u, 3812015801u, 2798796415u);
+    return float(((q.x ^ q.y ^ q.z) * 1597334673u) >> 8) * (1.0 / 16777215.0);
+}
+
+float Grain() {
+    vec3 dx = dFdx(fragRelative);
+    vec3 dy = dFdy(fragRelative);
+    if (fragLeaf == 0u) {
+        return 1.0;
+    }
+    float level = max((0.5 * log2(max(dot(dx, dx), dot(dy, dy)))) + GRAIN_PIXELS, 0.0);
+    int finer = int(level);
+    float blend = level - float(finer);
+    // Integers for the camera's block: exact at any distance from the origin.
+    // The probe lies inside the face's voxel, off the cell boundaries.
+    ivec3 cell = ivec3(floor((fragCutProbe + uCameraFrac + vec3(0.5)) * 4.0)) +
+                 (uCameraBlock * 4);
+    cell >>= finer;
+    float noise = mix(GrainHash(cell), GrainHash(cell >> 1), blend) - 0.5;
+    // Blending two hashes loses contrast halfway: the last factor gives it back.
+    float gain = clamp((GRAIN_END - level) * (1.0 / GRAIN_FADE), 0.0, 1.0) *
+                 (1.0 + (1.6 * blend * (1.0 - blend)));
+    return 1.0 + (noise * gain * GRAIN_STRENGTH);
+}
+
 void main() {
     if (CoveredByChunks(fragCutProbe)) {
         discard;
@@ -129,5 +170,5 @@ void main() {
     if (fragSkirt != 0u && !CoveredByChunks(fragSkirtProbe)) {
         discard;
     }
-    finalColor = vec4(ApplyFog(Shade() * fragLight), 1.0);
+    finalColor = vec4(ApplyFog(Shade() * fragLight * Grain()), 1.0);
 }
