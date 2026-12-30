@@ -829,7 +829,7 @@ static void LoadBlockTextureArray(void) {
       (void)CoreImageResizeNearest(Tile, TileSize, TileSize);
     }
     if (Tile->Pixels != NULL) {
-      if (WithLod && TileIsSeeThrough(Tile)) {
+      if (TileIsSeeThrough(Tile)) {
         State->SeeThrough[Idx] = true;
         State->SeeThroughLayers++;
       }
@@ -859,7 +859,7 @@ static void LoadBlockTextureArray(void) {
   glBindTexture(GL_TEXTURE_2D_ARRAY, 0);
   CreateChunkSamplers(State, WithLod);
   LogInfo("RENDER: block textures: %d layers of %dx%d, %d mip level%s "
-          "(%d with alpha, %d see-through for the LOD, %d failed the mip "
+          "(%d with alpha, %d see-through, %d failed the mip "
           "check, %d would drift with a plain mean), LOD sampler anisotropy %.0f",
           LayerCount, TileSize, TileSize, State->MipLevels,
           (State->MipLevels == 1) ? "" : "s", State->MipAlphaLayers,

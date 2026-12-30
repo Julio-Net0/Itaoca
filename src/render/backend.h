@@ -259,7 +259,7 @@ RenderLodMesh RenderLodUploadMesh(const ChunkVertex *Vertices,
 
 // Whether a block texture layer is see-through: some texel only partly
 // opaque, or most texels fully transparent (water, ice, glass, but not
-// leaves). Known only on a device that draws LOD; false elsewhere.
+// leaves).
 bool RenderBlockLayerSeeThrough(int Layer);
 void RenderLodFreeMesh(RenderLodMesh Mesh);
 
