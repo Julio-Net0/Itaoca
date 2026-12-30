@@ -83,7 +83,8 @@ typedef struct World {
   int LastLoadRenderDist;
   bool HasLoadedOnce;
   // Every position of the last load request got a slot (HasLoadedOnce also
-  // demands that no eviction was deferred).
+  // demands that no eviction was deferred, save for chunks kept because their
+  // edits could not be saved).
   bool LastLoadAllCreated;
 
   // What the last complete load holds, per column of its volume in volume
@@ -147,12 +148,16 @@ typedef struct World {
   // Sky light queues and caches (world/sky_light.c), created by InitWorld.
   // NULL when they could not be allocated: chunks are then lit uniformly.
   struct SkyLightEngine *SkyLight;
-  // Slots whose eviction was deferred while generating or meshing, retried
-  // directly instead of invalidating LoadMasks for a full-volume rescan.
+  // Slots whose eviction was deferred while generating or meshing, or because
+  // their edits could not be saved, retried directly instead of invalidating
+  // LoadMasks for a full-volume rescan. Once HasLoadedOnce is set only unsaved
+  // ones are left in it.
   int *DeferredEvictions;
   int DeferredEvictionCount;
   int DeferredEvictionCapacity;
   bool DeferredEvictionOverflow;
+  // No eviction tries to save before this time, set after one failed to.
+  double EvictionSaveDue;
   // Completions the budgeted drain left for a later call, a min-heap on Key.
   // An entry is checked against its slot's flags when it is taken, so one
   // whose chunk was evicted, or already handled, is dropped. Main thread only.

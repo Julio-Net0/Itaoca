@@ -758,14 +758,25 @@ static void CommandSave(const char *Args, CommandContext *Ctx) {
     return;
   }
   int SavedCount = 0;
+  int FailedCount = 0;
   for (int Index = 0; Index < Ctx->World->ChunkCount; Index++) {
     Chunk *CurrentChunk = &Ctx->World->Chunks[Index];
     if (Ctx->World->SlotInUse[Index] && CurrentChunk->IsModified) {
-      SaveChunkToDisk(CurrentChunk);
-      SavedCount++;
+      if (SaveChunkToDisk(CurrentChunk)) {
+        SavedCount++;
+      } else {
+        FailedCount++;
+      }
     }
   }
   char Msg[MSG_BUFFER_SIZE];
+  if (FailedCount > 0) {
+    snprintf(Msg, sizeof(Msg),
+             "World NOT fully saved: %d chunks failed, %d saved. See the log.",
+             FailedCount, SavedCount);
+    ReturnCommand(Ctx->Chat, LOG_LEVEL_ERROR, Msg);
+    return;
+  }
   snprintf(Msg, sizeof(Msg), "World saved successfully! (%d chunks saved)",
            SavedCount);
   ReturnCommand(Ctx->Chat, LOG_LEVEL_INFO, Msg);

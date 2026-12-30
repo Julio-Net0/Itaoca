@@ -59,6 +59,10 @@ enum {
   BOUNDS_PREFETCH_US = 1000
 };
 
+// How long evictions leave the disk alone after a failed save. An attempt on a
+// locked region can block the frame for 80 ms, and a full disk stays full.
+static const double EVICTION_SAVE_RETRY_SECONDS = 5.0;
+
 _Static_assert(((2 * NEAR_LOAD_RADIUS) + 1) * ((2 * NEAR_LOAD_RADIUS) + 1) *
                        MAX_COLUMN_LAYERS <=
                    MAX_ACTIVE_CHUNKS,
@@ -700,6 +704,7 @@ void InitWorld(World *WorldVal){
   WorldVal->DeferredEvictionCount = 0;
   WorldVal->DeferredEvictionCapacity = 0;
   WorldVal->DeferredEvictionOverflow = false;
+  WorldVal->EvictionSaveDue = 0.0;
   WorldVal->PendingHeap = (PendingCompletion *)0;
   WorldVal->PendingHeapCount = 0;
   WorldVal->PendingHeapCapacity = 0;
@@ -1117,22 +1122,46 @@ static int BorderStep(int Local) {
   return 0;
 }
 
-// Evicts the chunk in slot IdxI, unless work is still in flight on it: then it
-// stays and this returns false. The caller must then come back: until it does,
-// that chunk stays loaded outside the volume, and a border chunk meshed while
-// it exists keeps faces it would not have against an empty neighbour. A caller
-// passing MarkNeighbours false dirties the neighbours that stay itself.
-static bool TryEvictChunk(World *WorldVal, int IdxI, bool MarkNeighbours) {
-  if(WorldVal->Chunks[IdxI].IsGenerating || WorldVal->Chunks[IdxI].IsMeshing){
+typedef enum {
+  EVICT_DONE,
+  // A worker still has the chunk; over within a few frames.
+  EVICT_BUSY,
+  // Its edits could not be saved; may last as long as the disk stays full.
+  EVICT_UNSAVED
+} EvictResult;
+
+static bool SaveBeforeEviction(World *WorldVal, Chunk *ChunkVal) {
+  if (WorldVal->EvictionSaveDue > 0.0 &&
+      OsGetTimeSeconds() < WorldVal->EvictionSaveDue) {
     return false;
+  }
+  if (!SaveChunkToDisk(ChunkVal)) {
+    WorldVal->EvictionSaveDue =
+        OsGetTimeSeconds() + EVICTION_SAVE_RETRY_SECONDS;
+    return false;
+  }
+  WorldVal->EvictionSaveDue = 0.0;
+  return true;
+}
+
+// Evicts the chunk in slot IdxI, unless work is still in flight on it or its
+// edits cannot be saved: then it stays. The caller must then come back: until it
+// does, that chunk stays loaded outside the volume, and a border chunk meshed
+// while it exists keeps faces it would not have against an empty neighbour. A
+// caller passing MarkNeighbours false dirties the neighbours that stay itself.
+static EvictResult TryEvictChunk(World *WorldVal, int IdxI,
+                                 bool MarkNeighbours) {
+  if(WorldVal->Chunks[IdxI].IsGenerating || WorldVal->Chunks[IdxI].IsMeshing){
+    return EVICT_BUSY;
   }
 
   int OldX = WorldVal->Chunks[IdxI].ChunkX;
   int OldY = WorldVal->Chunks[IdxI].ChunkY;
   int OldZ = WorldVal->Chunks[IdxI].ChunkZ;
 
-  if(WorldVal->Chunks[IdxI].IsModified){
-    SaveChunkToDisk(&WorldVal->Chunks[IdxI]);
+  if(WorldVal->Chunks[IdxI].IsModified &&
+     !SaveBeforeEviction(WorldVal, &WorldVal->Chunks[IdxI])){
+    return EVICT_UNSAVED;
   }
 
   Chunk *Evicted = &WorldVal->Chunks[IdxI];
@@ -1161,19 +1190,7 @@ static bool TryEvictChunk(World *WorldVal, int IdxI, bool MarkNeighbours) {
   WorldVal->FreeList[WorldVal->FreeCount++] = IdxI;
   // Once the slot is free: the neighbours now read the position as absent.
   SkyLightOnChunkRemoved(WorldVal);
-  return true;
-}
-
-// Returns true when a chunk that should go had to stay (see TryEvictChunk).
-static bool EvictUnneededChunks(World *WorldVal, const bool *KeepChunk){
-  bool Deferred = false;
-  for(int IdxI = 0; IdxI < WorldVal->ChunkCount; IdxI++){
-    if(WorldVal->SlotInUse[IdxI] && !KeepChunk[IdxI] &&
-       !TryEvictChunk(WorldVal, IdxI, true)){
-      Deferred = true;
-    }
-  }
-  return Deferred;
+  return EVICT_DONE;
 }
 
 // Chunks created but not yet handed to the workers, which take them in lots
@@ -1207,6 +1224,7 @@ static Chunk *ClaimChunkSlot(World *WorldVal, int ChunkX, int ChunkY,
   }
   WorldVal->SlotInUse[IdxI] = true;
   Chunk *ChunkVal = &WorldVal->Chunks[IdxI];
+  ChunkVal->SaveUnreadable = false;
 
   // Eviction already returned any buffer; a fresh slot has none to return.
   ChunkVal->Pool = &WorldVal->DensePool;
@@ -1397,13 +1415,34 @@ static void RecordDeferredEviction(World *WorldVal, int Slot) {
   WorldVal->DeferredEvictions[WorldVal->DeferredEvictionCount++] = Slot;
 }
 
-// Retries slots whose eviction was deferred while busy. With Volume/NewMasks
-// (incremental shift), any deferred chunk that re-entered Volume is kept and
-// cleared from Missing so CreateMissingChunks does not create a duplicate.
+// Returns true when a chunk that should go is busy and the load has to come
+// back for it. Unsaved ones are recorded instead, for RetryDeferredEvictions.
+static bool EvictUnneededChunks(World *WorldVal, const bool *KeepChunk){
+  bool Busy = false;
+  for(int IdxI = 0; IdxI < WorldVal->ChunkCount; IdxI++){
+    if(!WorldVal->SlotInUse[IdxI] || KeepChunk[IdxI]){
+      continue;
+    }
+    EvictResult Result = TryEvictChunk(WorldVal, IdxI, true);
+    if(Result == EVICT_BUSY){
+      Busy = true;
+    } else if(Result == EVICT_UNSAVED){
+      RecordDeferredEviction(WorldVal, IdxI);
+    }
+  }
+  return Busy;
+}
+
+// Retries slots whose eviction was deferred. With Volume/NewMasks (incremental
+// shift), any deferred chunk that re-entered Volume is kept and cleared from
+// Missing so CreateMissingChunks does not create a duplicate. Returns true when
+// a busy one is left.
 static bool RetryDeferredEvictions(World *WorldVal, const LoadVolume *Volume,
                                    const LoadLayerMask *NewMasks,
                                    LoadLayerMask *Missing) {
   int Kept = 0;
+  int FailedSlot = -1;
+  bool Busy = false;
   for (int Idx = 0; Idx < WorldVal->DeferredEvictionCount; Idx++) {
     int Slot = WorldVal->DeferredEvictions[Idx];
     if (!WorldVal->SlotInUse[Slot]) {
@@ -1422,12 +1461,34 @@ static bool RetryDeferredEvictions(World *WorldVal, const LoadVolume *Volume,
         continue;
       }
     }
-    if (!TryEvictChunk(WorldVal, Slot, true)) {
+    double SaveDue = WorldVal->EvictionSaveDue;
+    EvictResult Result = TryEvictChunk(WorldVal, Slot, true);
+    Busy = Busy || Result == EVICT_BUSY;
+    if (Result == EVICT_UNSAVED && WorldVal->EvictionSaveDue > SaveDue) {
+      FailedSlot = Slot;
+    } else if (Result != EVICT_DONE) {
       WorldVal->DeferredEvictions[Kept++] = Slot;
     }
   }
+  // The one whose save just failed goes last, so a region that stays locked
+  // does not keep the chunks of the others from being tried.
+  if (FailedSlot >= 0) {
+    WorldVal->DeferredEvictions[Kept++] = FailedSlot;
+  }
   WorldVal->DeferredEvictionCount = Kept;
-  return Kept > 0;
+  return Busy;
+}
+
+// With the load done, only chunks whose edits could not be saved are left.
+static void RetryUnsavedEvictions(World *WorldVal) {
+  if (WorldVal->DeferredEvictionCount == 0 ||
+      OsGetTimeSeconds() < WorldVal->EvictionSaveDue) {
+    return;
+  }
+  SkyLightBeginEvictions(WorldVal);
+  (void)RetryDeferredEvictions(WorldVal, (const LoadVolume *)0,
+                               (const LoadLayerMask *)0, (LoadLayerMask *)0);
+  SkyLightEndEvictions(WorldVal);
 }
 
 typedef struct {
@@ -1440,8 +1501,8 @@ typedef struct {
 // masks alone: one lookup per leaving chunk. Neighbours are dirtied once all
 // have gone, and only those that stay through this load (held before it and by
 // Volume), each once: the many neighbours that are leaving as well, absent, or
-// created after the evictions cost no lookup. Returns true when a chunk had to
-// stay.
+// created after the evictions cost no lookup. Returns true when a busy chunk had
+// to stay.
 static bool EvictLeavingChunks(World *WorldVal, const LoadVolume *Volume,
                                const LoadLayerMask *NewMasks,
                                LoadLayerMask *Missing) {
@@ -1472,11 +1533,12 @@ static bool EvictLeavingChunks(World *WorldVal, const LoadVolume *Volume,
           continue;
         }
         int Slot = (int)(ChunkVal - WorldVal->Chunks);
-        if (TryEvictChunk(WorldVal, Slot, false)) {
+        EvictResult Result = TryEvictChunk(WorldVal, Slot, false);
+        if (Result == EVICT_DONE) {
           Evicted[EvictedCount++] = (EvictedPosition){ChunkX, ChunkY, ChunkZ};
         } else {
           RecordDeferredEviction(WorldVal, Slot);
-          Deferred = true;
+          Deferred = Deferred || Result == EVICT_BUSY;
         }
       }
     }
@@ -1622,6 +1684,9 @@ void UpdateWorld(World *WorldVal, Vec3 PlayerPos, int RenderDist){
                   WorldVal->LastLoadChunkY == PChunkY &&
                   WorldVal->LastLoadChunkZ == PChunkZ &&
                   WorldVal->LastLoadRenderDist == RenderDist;
+  if (SameLoad && WorldVal->HasLoadedOnce) {
+    RetryUnsavedEvictions(WorldVal);
+  }
   // Nothing to do: no scope opens, so a frame at rest records no work at all,
   // which the regression's at-rest check counts.
   if (SameLoad && WorldVal->HasLoadedOnce &&
@@ -1716,9 +1781,8 @@ void UpdateWorld(World *WorldVal, Vec3 PlayerPos, int RenderDist){
   // When every position in Volume is loaded and any deferred evictions are
   // tracked in DeferredEvictions, LoadMasks stays valid for both deferred
   // retries and the next incremental diff.
-  bool MasksTrackVolume =
-      AllCreated &&
-      (!EvictionDeferred || (Incremental && !WorldVal->DeferredEvictionOverflow));
+  bool MasksTrackVolume = AllCreated && !WorldVal->DeferredEvictionOverflow &&
+                          (!EvictionDeferred || Incremental);
   if (MasksTrackVolume) {
     SaveLoadMasks(WorldVal, Volume,
                   Incremental ? NewMasks : (const LoadLayerMask *)0);
@@ -1762,6 +1826,8 @@ void SetBlockInWorld(World *WorldVal, Vec3 Pos, BlockID BlockId){
   Chunk *ChunkVal = GetChunkAtPos(WorldVal, Pos);
   // A worker owns the storage of a chunk until it is generated.
   if (ChunkVal == (Chunk *)0 || !ChunkVal->IsGenerated) { return; }
+  // The edit could never be saved: refused here rather than lost later.
+  if (ChunkVal->SaveUnreadable) { return; }
 
   int LocalX = ((int)__builtin_floorf(Pos.x)) % CHUNK_SIZE;
   int LocalY = ((int)__builtin_floorf(Pos.y)) % CHUNK_SIZE;
@@ -2123,7 +2189,8 @@ bool WorldEvictChunk(World *WorldVal, int ChunkX, int ChunkY, int ChunkZ) {
   if (ChunkVal == (const Chunk *)0) {
     return false;
   }
-  return TryEvictChunk(WorldVal, (int)(ChunkVal - WorldVal->Chunks), true);
+  return TryEvictChunk(WorldVal, (int)(ChunkVal - WorldVal->Chunks), true) ==
+         EVICT_DONE;
 }
 
 // The budgeted drain takes at least this share of its backlog per call, so a
@@ -2321,11 +2388,13 @@ static bool LastLoadMatches(const World *WorldVal, Vec3 Center, int RenderDist) 
 
 #ifdef ITAOCA_PROFILE
 // The volume walk the counters replaced, kept to verify them. After a complete
-// load it also verifies the loaded set is the volume and nothing else, which
-// is what the full load path guarantees and the incremental one must match.
+// load it also verifies the loaded set is the volume and nothing else but the
+// chunks that could not be saved, which is what the full load path guarantees
+// and the incremental one must match.
 static bool WalkGenerationSettled(World *WorldVal, Vec3 Center, int RenderDist) {
   const LoadVolume *Volume = GetLoadVolume(WorldVal, Center, RenderDist);
-  int InUse = MAX_ACTIVE_CHUNKS - WorldVal->FreeCount;
+  int InUse =
+      MAX_ACTIVE_CHUNKS - WorldVal->FreeCount - WorldVal->DeferredEvictionCount;
   if (WorldVal->HasLoadedOnce && InUse != Volume->ChunkTotal) {
     LogError("WORLD: %d chunks loaded, the load volume holds %d", InUse,
              Volume->ChunkTotal);
@@ -2387,9 +2456,9 @@ bool WorldIsSettled(World *WorldVal, Vec3 Center, int RenderDist) {
   }
 
   // Every generated chunk that is dirty or meshing is a candidate, and with the
-  // load complete and no eviction deferred the slots in use are exactly the
-  // volume. Membership drops lazily, so this reads settled one queueing pass
-  // after the last chunk went clean.
+  // load complete the slots in use are exactly the volume, and any chunks kept
+  // because they could not be saved. Membership drops lazily, so this reads
+  // settled one queueing pass after the last chunk went clean.
   bool Settled = WorldVal->CandidateCount == 0;
 
 #ifdef ITAOCA_PROFILE

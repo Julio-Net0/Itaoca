@@ -61,6 +61,10 @@ typedef struct {
 // Returns false on allocation failure or if initial generation times out.
 bool ServerInit(ServerState *Server, const ServerConfig *Config);
 
+// Clear TerrainJustGenerated flags and mark neighbour chunks dirty on any
+// chunks the worker threads finished since the last scan.
+void ServerUpdateWorldChunks(World *WorldVal);
+
 // Loads the chunk set around the player and blocks until its generation has
 // settled or TimeoutSeconds (a default when <= 0) passes. Returns whether it
 // settled. Init uses it for the spawn area; an unpaced --ticks run uses it

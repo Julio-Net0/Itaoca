@@ -1,10 +1,12 @@
 #include "persistence/world_save.h"
 #include "core/log.h"
+#include "platform/os_file.h"
 #include "platform/os_time.h"
 #include "world/chunk.h"
 #include "persistence/chunk_serial.h"
 #include <dirent.h>
 #include <limits.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +19,7 @@
 #define BYTE_SHIFT 8
 
 #define MICROS_PER_SECOND 1000000ULL
+#define MILLIS_PER_SECOND 1000.0
 
 #ifdef _WIN32
 #include <direct.h>
@@ -68,7 +71,10 @@ typedef struct {
 #define REGION_SLOT_SIZE       CHUNK_SERIAL_MAX_BYTES
 #define LEVEL_FORMAT_VERSION   3U
 #define LEVEL_MAGIC            "MGWL"
+#define LEVEL_PATH             "world/level.bin"
+#define LEVEL_TEMP_PATH        "world/level.bin.tmp"
 #define MAX_BACKUP_SUFFIX      100
+#define BACKUP_LABEL_BUF_SIZE  32
 #define REGION_PATH_BUF_SIZE   256
 #define REGION_NAME_BASE       10
 #define REGION_COORD_SHIFT_MID 20
@@ -76,6 +82,10 @@ typedef struct {
 #define REGION_LCG_MULTIPLIER  6364136223846793005ULL
 #define REGION_OPEN_RETRIES    5
 #define REGION_WAIT_ON_BUSY_MS 1
+// Opened once per run, and giving up on it costs the session its saving, so a
+// virus scanner or a sync client holding it is waited out for longer.
+#define LEVEL_OPEN_RETRIES     200
+#define FAILURE_LOG_PERIOD_MS  5000
 
 // SplitMix64 finalizer constants, the same construction world/feature.c uses for
 // its cell hashing.
@@ -94,6 +104,10 @@ typedef struct {
   // threads that call SaveChunkToDisk and LoadChunkFromDisk read it without
   // synchronisation.
   bool ReadOnly;
+  // When the next failure of each kind may be logged: a full disk or a locked
+  // region fails once per chunk and retry.
+  _Atomic int64_t SaveLogDueMs;
+  _Atomic int64_t LoadLogDueMs;
 } WorldSaveState;
 
 static WorldSaveState *GetWorldSaveState(void) {
@@ -151,52 +165,136 @@ static uint64_t GenerateRandomSeed(void) {
   return Hires ^ ((uint64_t)time((time_t *)0) * REGION_LCG_MULTIPLIER);
 }
 
+// On failure errno says why: ENOENT when there is no such file, anything else
+// when there may be one that cannot be opened now.
+static FILE* OpenFileWithRetry(const char *Path, const char *Mode, int Retries) {
+  FILE *FileVal = (FILE *)0;
+  int Error = 0;
+  while (Retries-- > 0) {
+    FileVal = fopen(Path, Mode);
+    if (FileVal != (FILE *)0) {
+      return FileVal;
+    }
+    Error = errno;
+    if (Error == ENOENT) {
+      break;
+    }
+    OsSleepMillis(REGION_WAIT_ON_BUSY_MS);
+  }
+  errno = Error;
+  return (FILE *)0;
+}
+
+static bool FailureLogDue(_Atomic int64_t *DueMs) {
+  int64_t Now = (int64_t)(OsGetTimeSeconds() * MILLIS_PER_SECOND);
+  int64_t Due = atomic_load(DueMs);
+  return Now >= Due &&
+         atomic_compare_exchange_strong(DueMs, &Due, Now + FAILURE_LOG_PERIOD_MS);
+}
+
 // Region files of another format version cannot be read with this slot layout,
-// and chunks of another generator would sit next to regenerated terrain with
-// seams, so the whole directory is kept intact under a backup name instead of
-// being loaded or overwritten. Kind is "v" (format) or "gen" (generator).
-static bool MoveWorldAside(const char *Kind, uint32_t OldVersion,
-                           uint32_t CurrentVersion) {
+// and chunks of another generator or seed would sit next to regenerated terrain
+// with seams, so the whole directory is kept intact under a backup name instead
+// of being loaded or overwritten.
+static bool MoveWorldAside(const char *Label) {
   char BackupPath[REGION_PATH_BUF_SIZE];
   for (int Suffix = 0; Suffix < MAX_BACKUP_SUFFIX; Suffix++) {
     if (Suffix == 0) {
-      snprintf(BackupPath, sizeof(BackupPath), "world_%s%u_backup", Kind,
-               (unsigned)OldVersion);
+      snprintf(BackupPath, sizeof(BackupPath), "world_%s_backup", Label);
     } else {
-      snprintf(BackupPath, sizeof(BackupPath), "world_%s%u_backup_%d", Kind,
-               (unsigned)OldVersion, Suffix);
+      snprintf(BackupPath, sizeof(BackupPath), "world_%s_backup_%d", Label,
+               Suffix);
     }
     if (rename("world", BackupPath) == 0) {
-      LogError("WORLD_SAVE: world %s%u is not supported (current %s%u); moved "
-               "it to %s and creating a new world",
-               Kind, (unsigned)OldVersion, Kind, (unsigned)CurrentVersion,
+      LogError("WORLD_SAVE: moved the world to %s and creating a new one",
                BackupPath);
       return true;
     }
   }
-  LogError("WORLD_SAVE: world %s%u is not supported and the world directory "
-           "could not be moved aside; running without saving",
-           Kind, (unsigned)OldVersion);
+  LogError("WORLD_SAVE: the world directory could not be moved aside");
   return false;
+}
+
+// One "<int>." field of a region file name; advances *Cursor past the dot.
+static bool ParseRegionCoord(const char **Cursor, int *Out) {
+  char *End = (char *)0;
+  errno = 0;
+  long Value = strtol(*Cursor, &End, REGION_NAME_BASE);
+  if (End == *Cursor || *End != '.' || errno != 0 || Value < INT_MIN ||
+      Value > INT_MAX) {
+    return false;
+  }
+  *Out = (int)Value;
+  *Cursor = End + 1;
+  return true;
+}
+
+// "r.<x>.<y>.<z>.bin", as SaveChunkToDisk names region files.
+static bool ParseRegionFileName(const char *Name, int *OutRx, int *OutRy,
+                                int *OutRz) {
+  if (strncmp(Name, "r.", 2) != 0) {
+    return false;
+  }
+  const char *Cursor = Name + 2;
+  return ParseRegionCoord(&Cursor, OutRx) && ParseRegionCoord(&Cursor, OutRy) &&
+         ParseRegionCoord(&Cursor, OutRz) && strcmp(Cursor, "bin") == 0;
 }
 
 typedef enum {
   LEVEL_MISSING,
   LEVEL_LOADED,
   LEVEL_OUTDATED_FORMAT,
-  LEVEL_OTHER_GENERATOR
+  LEVEL_OTHER_GENERATOR,
+  LEVEL_DAMAGED,
+  // Nothing is known about the world, so nothing in it may be touched.
+  LEVEL_UNREADABLE
 } LevelStatus;
+
+// Without level.bin: a directory that still holds region files is a world that
+// lost its seed, not a new one.
+static LevelStatus ClassifyMissingLevel(void) {
+  DIR *Dir = opendir("world");
+  if (Dir == (DIR *)0) {
+    LogError("WORLD_SAVE: the world directory cannot be listed (%s)",
+             strerror(errno));
+    return LEVEL_UNREADABLE;
+  }
+  LevelStatus Status = LEVEL_MISSING;
+  errno = 0;
+  for (struct dirent *Entry = readdir(Dir); Entry != (struct dirent *)0;
+       Entry = readdir(Dir)) {
+    int Coord[3];
+    if (ParseRegionFileName(Entry->d_name, &Coord[0], &Coord[1], &Coord[2])) {
+      LogError("WORLD_SAVE: level.bin is missing next to saved regions");
+      Status = LEVEL_DAMAGED;
+      break;
+    }
+    errno = 0;
+  }
+  if (Status == LEVEL_MISSING && errno != 0) {
+    LogError("WORLD_SAVE: listing the world directory failed (%s)",
+             strerror(errno));
+    Status = LEVEL_UNREADABLE;
+  }
+  closedir(Dir);
+  return Status;
+}
 
 // Reads level.bin and says what to do with the world directory. On
 // LEVEL_OUTDATED_FORMAT / LEVEL_OTHER_GENERATOR, *OldVersion holds the version
 // that did not match.
 static LevelStatus ReadLevelFile(uint64_t *Seed, uint32_t *OldVersion) {
-  FILE *FileVal = fopen("world/level.bin", "rb");
+  FILE *FileVal = OpenFileWithRetry(LEVEL_PATH, "rb", LEVEL_OPEN_RETRIES);
   if (FileVal == (FILE *)0) {
-    return LEVEL_MISSING;
+    if (errno == ENOENT) {
+      return ClassifyMissingLevel();
+    }
+    LogError("WORLD_SAVE: level.bin exists but cannot be opened (%s)",
+             strerror(errno));
+    return LEVEL_UNREADABLE;
   }
 
-  LevelStatus Status = LEVEL_MISSING;
+  LevelStatus Status = LEVEL_DAMAGED;
   LevelHeader Header;
   LevelGeneratorInfo Generator;
   if (fread(&Header, sizeof(Header), 1, FileVal) != 1) {
@@ -216,26 +314,100 @@ static LevelStatus ReadLevelFile(uint64_t *Seed, uint32_t *OldVersion) {
     Status = LEVEL_LOADED;
   }
 
+  // A failed read is not a short file: its content is still unknown.
+  if (ferror(FileVal) != 0) {
+    Status = LEVEL_UNREADABLE;
+  }
   fclose(FileVal);
   return Status;
 }
 
-static void WriteLevelFile(uint64_t Seed) {
-  FILE *FileVal = fopen("world/level.bin", "wb");
+static bool ReplaceLevelFile(void) {
+  for (int Try = 0; Try < LEVEL_OPEN_RETRIES; Try++) {
+    if (OsReplaceFile(LEVEL_TEMP_PATH, LEVEL_PATH)) {
+      return true;
+    }
+    OsSleepMillis(REGION_WAIT_ON_BUSY_MS);
+  }
+  return false;
+}
+
+// Through a temporary file, so level.bin is never seen half written.
+static bool WriteLevelFile(uint64_t Seed) {
+  FILE *FileVal = OpenFileWithRetry(LEVEL_TEMP_PATH, "wb", LEVEL_OPEN_RETRIES);
   if (FileVal == (FILE *)0) {
-    LogWarn("WORLD_SAVE: Failed to create level.bin");
-    return;
+    LogError("WORLD_SAVE: Failed to create level.bin (%s)", strerror(errno));
+    return false;
   }
 
   LevelHeader Header = {.Version = LEVEL_FORMAT_VERSION, .Seed = Seed};
   memcpy(Header.Magic, LEVEL_MAGIC, sizeof(Header.Magic));
   LevelGeneratorInfo Generator = {
       .GeneratorVersion = (uint32_t)WORLDGEN_VERSION, .Reserved = 0};
-  if (fwrite(&Header, sizeof(Header), 1, FileVal) != 1 ||
-      fwrite(&Generator, sizeof(Generator), 1, FileVal) != 1) {
-    LogWarn("WORLD_SAVE: Failed to write level.bin");
+  bool Written = fwrite(&Header, sizeof(Header), 1, FileVal) == 1 &&
+                 fwrite(&Generator, sizeof(Generator), 1, FileVal) == 1 &&
+                 fflush(FileVal) == 0;
+  Written = (fclose(FileVal) == 0) && Written;
+  if (!Written || !ReplaceLevelFile()) {
+    LogError("WORLD_SAVE: Failed to write level.bin");
+    (void)remove(LEVEL_TEMP_PATH);
+    return false;
   }
-  fclose(FileVal);
+  return true;
+}
+
+static void MakeWorldDirectory(void) {
+  if (make_dir("world") != 0 && errno != EEXIST) {
+    LogWarn("WORLD_SAVE: Failed to create world directory (errno=%d)", errno);
+  }
+}
+
+// Makes "world" a place this run can save to and settles its seed. False when
+// it must be left as it is.
+static bool OpenWorldDirectory(WorldSaveState *State) {
+  MakeWorldDirectory();
+
+  uint64_t LoadedSeed = 0;
+  uint32_t OldVersion = 0;
+  char Label[BACKUP_LABEL_BUF_SIZE] = "";
+  switch (ReadLevelFile(&LoadedSeed, &OldVersion)) {
+  case LEVEL_LOADED:
+    State->WorldSeed = LoadedSeed;
+    LogInfo("WORLD_SAVE: Loaded existing world seed: %llu",
+            (unsigned long long)State->WorldSeed);
+    return true;
+  case LEVEL_MISSING:
+    break;
+  case LEVEL_OUTDATED_FORMAT:
+    LogError("WORLD_SAVE: world format %u is not supported (current %u)",
+             (unsigned)OldVersion, LEVEL_FORMAT_VERSION);
+    snprintf(Label, sizeof(Label), "v%u", (unsigned)OldVersion);
+    break;
+  case LEVEL_OTHER_GENERATOR:
+    LogError("WORLD_SAVE: world generator %u is not supported (current %u)",
+             (unsigned)OldVersion, (unsigned)WORLDGEN_VERSION);
+    snprintf(Label, sizeof(Label), "gen%u", (unsigned)OldVersion);
+    break;
+  case LEVEL_DAMAGED:
+    LogError("WORLD_SAVE: the seed of the world cannot be recovered");
+    snprintf(Label, sizeof(Label), "damaged");
+    break;
+  case LEVEL_UNREADABLE:
+  default:
+    return false;
+  }
+
+  if (Label[0] != '\0') {
+    // Never mix the old regions with new writes or reads.
+    if (!MoveWorldAside(Label)) {
+      return false;
+    }
+    MakeWorldDirectory();
+  }
+  LogInfo("WORLD_SAVE: Generated new random world seed: %llu",
+          (unsigned long long)State->WorldSeed);
+  // Regions saved without their seed on disk would be useless to the next run.
+  return WriteLevelFile(State->WorldSeed);
 }
 
 void InitWorldSave(void) {
@@ -254,43 +426,13 @@ void InitWorldSave(void) {
     return;
   }
 
-  if (make_dir("world") != 0 && errno != EEXIST) {
-    LogWarn("WORLD_SAVE: Failed to create world directory (errno=%d)", errno);
-  }
-
-  uint64_t LoadedSeed = 0;
-  uint32_t OldVersion = 0;
-  LevelStatus Status = ReadLevelFile(&LoadedSeed, &OldVersion);
-
-  if (Status == LEVEL_LOADED) {
-    State->WorldSeed = LoadedSeed;
-    LogInfo("WORLD_SAVE: Loaded existing world seed: %llu",
-            (unsigned long long)State->WorldSeed);
-    return;
-  }
-
-  if (Status == LEVEL_OUTDATED_FORMAT || Status == LEVEL_OTHER_GENERATOR) {
-    bool IsFormat = (Status == LEVEL_OUTDATED_FORMAT);
-    bool Moved = IsFormat ? MoveWorldAside("v", OldVersion, LEVEL_FORMAT_VERSION)
-                          : MoveWorldAside("gen", OldVersion,
-                                           (uint32_t)WORLDGEN_VERSION);
-    if (!Moved) {
-      // Never mix the old regions with new writes or reads.
-      State->ReadOnly = true;
-      State->WorldSeed =
-          State->HasSeedOverride ? State->SeedOverride : GenerateRandomSeed();
-      return;
-    }
-    if (make_dir("world") != 0 && errno != EEXIST) {
-    LogWarn("WORLD_SAVE: Failed to create world directory (errno=%d)", errno);
-  }
-  }
-
   State->WorldSeed =
       State->HasSeedOverride ? State->SeedOverride : GenerateRandomSeed();
-  LogInfo("WORLD_SAVE: Generated new random world seed: %llu",
-          (unsigned long long)State->WorldSeed);
-  WriteLevelFile(State->WorldSeed);
+  if (!OpenWorldDirectory(State)) {
+    State->ReadOnly = true;
+    LogError("WORLD_SAVE: the world cannot be opened for saving; this session "
+             "runs in a temporary world and NOTHING IN IT WILL BE SAVED");
+  }
 }
 
 void CloseWorldSave(void) {
@@ -319,20 +461,63 @@ static int LocalIndex(int ChunkX, int ChunkY, int ChunkZ) {
   return (Rx * REGION_LOCAL_SLICE) + (Ry * REGION_AXIS_SIZE) + Rz;
 }
 
-static FILE* OpenFileWithRetry(const char *Path, const char *Mode) {
-  FILE *FileVal = (FILE *)0;
-  int Retries = REGION_OPEN_RETRIES;
-  while (Retries-- > 0) {
-    FileVal = fopen(Path, Mode);
-    if (FileVal != (FILE *)0) {
-      break;
-    }
-    if (errno == ENOENT) {
-      break;
-    }
-    OsSleepMillis(REGION_WAIT_ON_BUSY_MS);
+static FILE *CreateRegionFile(const char *Path) {
+  FILE *FileVal = OpenFileWithRetry(Path, "w+b", REGION_OPEN_RETRIES);
+  if (FileVal == (FILE *)0) {
+    return (FILE *)0;
+  }
+  static const uint8_t EMPTY_HEADER[REGION_HEADER_SIZE] = {0};
+  if (fwrite(EMPTY_HEADER, 1, sizeof(EMPTY_HEADER), FileVal) !=
+          sizeof(EMPTY_HEADER) ||
+      fflush(FileVal) != 0) {
+    int Error = errno;
+    fclose(FileVal);
+    // A region without a whole header would read as damaged from now on.
+    (void)remove(Path);
+    errno = Error;
+    return (FILE *)0;
   }
   return FileVal;
+}
+
+// Caller holds the region's mutex. Returns the step that failed, or NULL.
+static const char *WriteRegionSlot(const char *Path, int Idx,
+                                   const uint8_t *Entry, const uint8_t *Body,
+                                   size_t DataSize) {
+  FILE *FileVal = OpenFileWithRetry(Path, "r+b", REGION_OPEN_RETRIES);
+  if (FileVal == (FILE *)0) {
+    // Creating truncates, so only where there is no file: one that is merely
+    // locked holds other chunks.
+    if (errno != ENOENT) {
+      return "open";
+    }
+    FileVal = CreateRegionFile(Path);
+    if (FileVal == (FILE *)0) {
+      return "create";
+    }
+  }
+
+  // Write the body before committing the header entry so a failed body write
+  // cannot leave the region header pointing at partial or stale bytes. Flushed
+  // here because fseek need not report a failed flush.
+  const char *Failed = (const char *)0;
+  if (fseek(FileVal, REGION_HEADER_SIZE + ((long)Idx * REGION_SLOT_SIZE),
+            SEEK_SET) != 0 ||
+      fwrite(Body, 1, DataSize, FileVal) != DataSize || fflush(FileVal) != 0) {
+    Failed = "write the blocks to";
+  } else if (fseek(FileVal, (long)Idx * REGION_HEADER_ENTRY_BYTES, SEEK_SET) !=
+                 0 ||
+             fwrite(Entry, 1, REGION_HEADER_ENTRY_BYTES, FileVal) !=
+                 REGION_HEADER_ENTRY_BYTES ||
+             fflush(FileVal) != 0) {
+    Failed = "write the header entry to";
+  }
+  int Error = errno;
+  if (fclose(FileVal) != 0 && Failed == (const char *)0) {
+    return "close";
+  }
+  errno = Error;
+  return Failed;
 }
 
 bool SaveChunkToDisk(Chunk *ChunkVal) {
@@ -340,6 +525,10 @@ bool SaveChunkToDisk(Chunk *ChunkVal) {
   // and the shutdown sweep all end up here.
   if (GetWorldSaveState()->ReadOnly) {
     return true;
+  }
+  // Its blocks are not what the save holds for it.
+  if (ChunkVal->SaveUnreadable) {
+    return false;
   }
 
   uint8_t TempBuffer[REGION_SLOT_SIZE];
@@ -349,33 +538,6 @@ bool SaveChunkToDisk(Chunk *ChunkVal) {
   int Rx = FloorDiv8(ChunkVal->ChunkX);
   int Ry = FloorDiv8(ChunkVal->ChunkY);
   int Rz = FloorDiv8(ChunkVal->ChunkZ);
-
-  pthread_mutex_t *RegionMutex = GetRegionMutex(Rx, Ry, Rz);
-  pthread_mutex_lock(RegionMutex);
-
-  char Path[REGION_PATH_BUF_SIZE];
-  snprintf(Path, sizeof(Path), "world/r.%d.%d.%d.bin", Rx, Ry, Rz);
-
-  FILE *FileVal = OpenFileWithRetry(Path, "r+b");
-  if (FileVal == (FILE *)0) {
-    FileVal = OpenFileWithRetry(Path, "w+b");
-    if (FileVal == (FILE *)0) {
-      LogWarn("WORLD_SAVE: Failed to create region file %s", Path);
-      pthread_mutex_unlock(RegionMutex);
-      return false;
-    }
-    uint8_t EmptyHeader[REGION_HEADER_SIZE];
-    for (int IdxI = 0; IdxI < REGION_HEADER_SIZE; IdxI++) {
-      EmptyHeader[IdxI] = 0;
-    }
-    if (fwrite(EmptyHeader, 1, sizeof(EmptyHeader), FileVal) != sizeof(EmptyHeader)) {
-      LogWarn("WORLD_SAVE: Failed to write empty header to %s", Path);
-      fclose(FileVal);
-      pthread_mutex_unlock(RegionMutex);
-      return false;
-    }
-  }
-
   int Idx = LocalIndex(ChunkVal->ChunkX, ChunkVal->ChunkY, ChunkVal->ChunkZ);
 
   uint8_t Flags = 1;
@@ -388,41 +550,66 @@ bool SaveChunkToDisk(Chunk *ChunkVal) {
   Entry[1] = (uint8_t)(DataSize & BYTE_MASK);
   Entry[2] = (uint8_t)((DataSize >> BYTE_SHIFT) & BYTE_MASK);
 
-  // Write the body before committing the header entry so a failed body write
-  // cannot leave the region header pointing at partial or stale bytes.
-  long SlotOffset = REGION_HEADER_SIZE + ((long)Idx * REGION_SLOT_SIZE);
-  if (fseek(FileVal, SlotOffset, SEEK_SET) != 0) {
-    LogWarn("WORLD_SAVE: Failed to seek body slot in %s", Path);
-    fclose(FileVal);
-    pthread_mutex_unlock(RegionMutex);
-    return false;
-  }
-  if (fwrite(TempBuffer, 1, DataSize, FileVal) != (size_t)DataSize) {
-    LogWarn("WORLD_SAVE: Failed to write body slot in %s", Path);
-    fclose(FileVal);
-    pthread_mutex_unlock(RegionMutex);
-    return false;
-  }
+  char Path[REGION_PATH_BUF_SIZE];
+  snprintf(Path, sizeof(Path), "world/r.%d.%d.%d.bin", Rx, Ry, Rz);
 
-  if (fseek(FileVal, (long)Idx * REGION_HEADER_ENTRY_BYTES, SEEK_SET) != 0) {
-    LogWarn("WORLD_SAVE: Failed to seek header entry in %s", Path);
-    fclose(FileVal);
-    pthread_mutex_unlock(RegionMutex);
-    return false;
-  }
-  if (fwrite(Entry, 1, REGION_HEADER_ENTRY_BYTES, FileVal) != REGION_HEADER_ENTRY_BYTES) {
-    LogWarn("WORLD_SAVE: Failed to write header entry in %s", Path);
-    fclose(FileVal);
-    pthread_mutex_unlock(RegionMutex);
-    return false;
-  }
-
-  bool ClosedOk = (fclose(FileVal) == 0);
+  pthread_mutex_t *RegionMutex = GetRegionMutex(Rx, Ry, Rz);
+  pthread_mutex_lock(RegionMutex);
+  const char *Failed =
+      WriteRegionSlot(Path, Idx, Entry, TempBuffer, (size_t)DataSize);
+  int Error = errno;
   pthread_mutex_unlock(RegionMutex);
-  return ClosedOk;
+
+  if (Failed != (const char *)0 &&
+      FailureLogDue(&GetWorldSaveState()->SaveLogDueMs)) {
+    LogError("WORLD_SAVE: could not save chunk (%d, %d, %d): failed to %s %s "
+             "(%s)",
+             ChunkVal->ChunkX, ChunkVal->ChunkY, ChunkVal->ChunkZ, Failed, Path,
+             strerror(Error));
+  }
+  return Failed == (const char *)0;
+}
+
+typedef enum {
+  SLOT_ABSENT,
+  SLOT_READ,
+  // The save may hold the chunk, but it could not be read.
+  SLOT_ERROR
+} SlotStatus;
+
+// Caller holds the region's mutex. Body has room for REGION_SLOT_SIZE bytes.
+static SlotStatus ReadRegionSlot(const char *Path, int Idx, uint8_t *Body,
+                                 int *DataSize, bool *IsRaw) {
+  FILE *FileVal = OpenFileWithRetry(Path, "rb", REGION_OPEN_RETRIES);
+  if (FileVal == (FILE *)0) {
+    return (errno == ENOENT) ? SLOT_ABSENT : SLOT_ERROR;
+  }
+
+  SlotStatus Status = SLOT_ERROR;
+  uint8_t Entry[REGION_HEADER_ENTRY_BYTES];
+  if (fseek(FileVal, (long)Idx * REGION_HEADER_ENTRY_BYTES, SEEK_SET) == 0 &&
+      fread(Entry, 1, REGION_HEADER_ENTRY_BYTES, FileVal) ==
+          REGION_HEADER_ENTRY_BYTES) {
+    size_t Size = (size_t)Entry[1] | ((size_t)Entry[2] << BYTE_SHIFT);
+    if ((Entry[0] & 1) == 0) {
+      Status = SLOT_ABSENT;
+    } else if (Size <= REGION_SLOT_SIZE &&
+               fseek(FileVal,
+                     REGION_HEADER_SIZE + ((long)Idx * REGION_SLOT_SIZE),
+                     SEEK_SET) == 0 &&
+               fread(Body, 1, Size, FileVal) == Size) {
+      // A size past the slot is a corrupt header; reading it would overrun Body.
+      *DataSize = (int)Size;
+      *IsRaw = (Entry[0] & 2) != 0;
+      Status = SLOT_READ;
+    }
+  }
+  fclose(FileVal);
+  return Status;
 }
 
 bool LoadChunkFromDisk(Chunk *ChunkVal) {
+  ChunkVal->SaveUnreadable = false;
   if (GetWorldSaveState()->ReadOnly) {
     return false;
   }
@@ -430,93 +617,36 @@ bool LoadChunkFromDisk(Chunk *ChunkVal) {
   int Rx = FloorDiv8(ChunkVal->ChunkX);
   int Ry = FloorDiv8(ChunkVal->ChunkY);
   int Rz = FloorDiv8(ChunkVal->ChunkZ);
-
-  pthread_mutex_t *RegionMutex = GetRegionMutex(Rx, Ry, Rz);
-  pthread_mutex_lock(RegionMutex);
+  int Idx = LocalIndex(ChunkVal->ChunkX, ChunkVal->ChunkY, ChunkVal->ChunkZ);
 
   char Path[REGION_PATH_BUF_SIZE];
   snprintf(Path, sizeof(Path), "world/r.%d.%d.%d.bin", Rx, Ry, Rz);
 
-  FILE *FileVal = OpenFileWithRetry(Path, "rb");
-  if (FileVal == (FILE *)0) {
-    pthread_mutex_unlock(RegionMutex);
-    return false;
-  }
-
-  int Idx = LocalIndex(ChunkVal->ChunkX, ChunkVal->ChunkY, ChunkVal->ChunkZ);
-
-  if (fseek(FileVal, (long)Idx * REGION_HEADER_ENTRY_BYTES, SEEK_SET) != 0) {
-    fclose(FileVal);
-    pthread_mutex_unlock(RegionMutex);
-    return false;
-  }
-
-  uint8_t Entry[REGION_HEADER_ENTRY_BYTES];
-  if (fread(Entry, 1, REGION_HEADER_ENTRY_BYTES, FileVal) != REGION_HEADER_ENTRY_BYTES) {
-    fclose(FileVal);
-    pthread_mutex_unlock(RegionMutex);
-    return false;
-  }
-
-  uint8_t Flags = Entry[0];
-  uint16_t DataSize = (uint16_t)(Entry[1] | ((uint16_t)Entry[2] << BYTE_SHIFT));
-
-  // A size past the slot is a corrupt header; reading it would overrun the
-  // stack buffer below.
-  if ((Flags & 1) == 0 || DataSize > REGION_SLOT_SIZE) {
-    fclose(FileVal);
-    pthread_mutex_unlock(RegionMutex);
-    return false;
-  }
-
-  long SlotOffset = REGION_HEADER_SIZE + ((long)Idx * REGION_SLOT_SIZE);
-  if (fseek(FileVal, SlotOffset, SEEK_SET) != 0) {
-    fclose(FileVal);
-    pthread_mutex_unlock(RegionMutex);
-    return false;
-  }
-
   uint8_t TempBuffer[REGION_SLOT_SIZE];
-  if (fread(TempBuffer, 1, DataSize, FileVal) != DataSize) {
-    fclose(FileVal);
-    pthread_mutex_unlock(RegionMutex);
-    return false;
-  }
-
-  fclose(FileVal);
+  int DataSize = 0;
+  bool IsRaw = false;
+  pthread_mutex_t *RegionMutex = GetRegionMutex(Rx, Ry, Rz);
+  pthread_mutex_lock(RegionMutex);
+  SlotStatus Status = ReadRegionSlot(Path, Idx, TempBuffer, &DataSize, &IsRaw);
   pthread_mutex_unlock(RegionMutex);
 
-  bool IsRaw = (Flags & 2) != 0;
-  bool Success = ChunkDeserialize(ChunkVal, TempBuffer, DataSize, IsRaw);
-  if (Success) {
+  if (Status == SLOT_ABSENT) {
+    return false;
+  }
+  if (Status == SLOT_READ &&
+      ChunkDeserialize(ChunkVal, TempBuffer, DataSize, IsRaw)) {
     ChunkVal->IsModified = false;
+    return true;
   }
-  return Success;
-}
 
-// One "<int>." field of a region file name; advances *Cursor past the dot.
-static bool ParseRegionCoord(const char **Cursor, int *Out) {
-  char *End = (char *)0;
-  errno = 0;
-  long Value = strtol(*Cursor, &End, REGION_NAME_BASE);
-  if (End == *Cursor || *End != '.' || errno != 0 || Value < INT_MIN ||
-      Value > INT_MAX) {
-    return false;
+  ChunkVal->SaveUnreadable = true;
+  if (FailureLogDue(&GetWorldSaveState()->LoadLogDueMs)) {
+    LogError("WORLD_SAVE: could not read chunk (%d, %d, %d) from %s; it shows "
+             "generated terrain and cannot be edited, so that its saved copy is "
+             "not overwritten (other chunks may be affected)",
+             ChunkVal->ChunkX, ChunkVal->ChunkY, ChunkVal->ChunkZ, Path);
   }
-  *Out = (int)Value;
-  *Cursor = End + 1;
-  return true;
-}
-
-// "r.<x>.<y>.<z>.bin", as SaveChunkToDisk names region files.
-static bool ParseRegionFileName(const char *Name, int *OutRx, int *OutRy,
-                                int *OutRz) {
-  if (strncmp(Name, "r.", 2) != 0) {
-    return false;
-  }
-  const char *Cursor = Name + 2;
-  return ParseRegionCoord(&Cursor, OutRx) && ParseRegionCoord(&Cursor, OutRy) &&
-         ParseRegionCoord(&Cursor, OutRz) && strcmp(Cursor, "bin") == 0;
+  return false;
 }
 
 void WorldSaveForEachSavedChunk(SavedChunkVisitor Visitor, void *UserData) {
@@ -544,7 +674,7 @@ void WorldSaveForEachSavedChunk(SavedChunkVisitor Visitor, void *UserData) {
     pthread_mutex_t *RegionMutex = GetRegionMutex(Rx, Ry, Rz);
     pthread_mutex_lock(RegionMutex);
     uint8_t Header[REGION_HEADER_SIZE];
-    FILE *FileVal = OpenFileWithRetry(Path, "rb");
+    FILE *FileVal = OpenFileWithRetry(Path, "rb", REGION_OPEN_RETRIES);
     size_t Read = 0;
     if (FileVal != (FILE *)0) {
       Read = fread(Header, 1, sizeof(Header), FileVal);

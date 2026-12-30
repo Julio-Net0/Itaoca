@@ -308,6 +308,11 @@ static bool InitGame(World **WorldVal, Player *PlayerVal, GameCamera *PlayerCame
   *PlayerCamera = CreateGameCamera();
   *FreeCamera = CreateGameCamera();
   InitChat(ChatVal);
+  if (WorldSaveIsReadOnly() && !ScriptIsActive()) {
+    AddChatHistory(ChatVal, "WARNING: the saved world could not be opened. This "
+                            "is a temporary world: nothing you do in it will be "
+                            "saved. See the log.");
+  }
 
   return true;
 }
@@ -325,10 +330,22 @@ static void CleanupGame(World *WorldVal) {
 #endif
 
   // Sweep and save all modified chunks
+  int SavedCount = 0;
+  int FailedCount = 0;
   for (int IdxI = 0; IdxI < WorldVal->ChunkCount; IdxI++) {
     if (WorldVal->SlotInUse[IdxI] && WorldVal->Chunks[IdxI].IsModified) {
-      SaveChunkToDisk(&WorldVal->Chunks[IdxI]);
+      if (SaveChunkToDisk(&WorldVal->Chunks[IdxI])) {
+        SavedCount++;
+      } else {
+        FailedCount++;
+      }
     }
+  }
+  if (FailedCount > 0) {
+    LogError("MAIN: %d modified chunks could not be saved and are lost (%d saved)",
+             FailedCount, SavedCount);
+  } else if (SavedCount > 0) {
+    LogInfo("MAIN: shutdown saved %d modified chunks", SavedCount);
   }
 
   CloseWorldSave();

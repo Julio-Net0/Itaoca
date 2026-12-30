@@ -116,6 +116,10 @@ typedef struct Chunk {
   bool HasCutoutMesh;
   bool HasTranslucentMesh;
   bool IsModified;
+  // The save holds this chunk but could not be read, so its blocks are generated
+  // ones standing in: it takes no edits and is never saved. Written by the
+  // worker before IsGenerated is published.
+  bool SaveUnreadable;
 
   atomic_bool IsGenerating;
   atomic_bool IsGenerated;

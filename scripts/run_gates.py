@@ -9,13 +9,14 @@
 assets/ (--new defaults to build). The steps:
 
 1. Self-tests of both builds, base and new at the same time: worldgen and lod at
-   the regression seed, seed 1 and seed 20261201, then light, noise, protocol
-   and load volumes, read-only, each build from a copy of its own. A test fails
-   when its exit code differs between the builds, when its log differs from
-   base's once timing values are masked (LOG_MASKS, DROPPED_LINES), when it
-   fails and is not in KNOWN_FAILURES, or when it exits with 0 without its
-   "<NAME>_TEST: PASS" line or without what run_regression.py also expects of
-   it (check_selftest_log).
+   the regression seed, seed 1 and seed 20261201, then light, noise,
+   persistence, protocol and load volumes, read-only, each build from a copy of
+   its own. A test fails when its exit code differs between the builds, when its
+   log differs from base's once timing values are masked (LOG_MASKS,
+   DROPPED_LINES), when it fails and is not in KNOWN_FAILURES, or when it exits
+   with 0 without its "<NAME>_TEST: PASS" line or without what run_regression.py
+   also expects of it (check_selftest_log). A test whose flag base's --help does
+   not list yet is judged on the new build alone.
 2. clang-tidy on the changed C files, alongside step 1, one process per file:
    the .c files changed against HEAD (or --since, or --files), plus the .c files
    that include a changed header. Any warning fails.
@@ -71,6 +72,7 @@ SELF_TESTS: tuple[tuple[str, str | None], ...] = (
     ("--test-lod", "20261201"),
     ("--test-light", None),
     ("--test-noise", None),
+    ("--test-persistence", None),
     ("--test-protocol", None),
     ("--test-load-volumes", None),
 )
@@ -81,6 +83,7 @@ PASS_MARKERS: dict[str, str] = {
     "--test-lod": "LOD_TEST",
     "--test-light": "LIGHT_TEST",
     "--test-noise": "NOISE_TEST",
+    "--test-persistence": "PERSISTENCE_TEST",
     "--test-protocol": "PROTOCOL_TEST",
     "--test-load-volumes": "LOAD_VOLUME_TEST",
 }
@@ -121,10 +124,11 @@ LOG_MASKS: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ("duration", re.compile(r"[ \t]*\d+(?:\.\d+)?(?=[ \t]?(?:ns|us|ms|s)\b)"), " <t>"),
     ("ratio", re.compile(r"\b\d+(?:\.\d+)?x\b"), "<x>"),
 )
-# Lines left out of the comparison: logged once per settle edge the polling
-# happens to see, so their count depends on timing.
+# Lines left out of the comparison, since their count depends on timing: logged
+# once per settle edge the polling happens to see, or at most once per period.
 DROPPED_LINES: tuple[str, ...] = (
     "WORLD: generation settle counters agree with the volume walk",
+    "WORLD_SAVE: could not ",
 )
 FAIL_LINE = re.compile(r"\b[A-Z_]+_TEST: FAIL\b.*")
 
@@ -173,8 +177,13 @@ def stage(build: Path, dest: Path) -> Path:
 
 def run_self_tests(server: Path, log_dir: Path) -> dict[tuple[str, str | None], tuple[int, Path, float]]:
     log_dir.mkdir(parents=True)
+    usage = subprocess.run([str(server), "--help"], cwd=server.parent, capture_output=True, text=True,
+                           errors="replace", timeout=SELF_TEST_TIMEOUT, check=False).stdout
     results = {}
     for flag, seed in SELF_TESTS:
+        # A server ignores a flag it does not know and serves until killed.
+        if not re.search(re.escape(flag) + r"(?![\w-])", usage):
+            continue
         cmd = [str(server), flag, "--read-only"] + (["--seed", seed] if seed is not None else [])
         log = log_dir / (test_name(flag, seed).replace(" seed ", "_") + ".log")
         start = time.monotonic()
@@ -189,9 +198,14 @@ def run_self_tests(server: Path, log_dir: Path) -> dict[tuple[str, str | None], 
     return results
 
 
-def judge_self_test(flag: str, seed: str | None, base: tuple[int, Path, float],
-                    new: tuple[int, Path, float], diff_dir: Path) -> Row:
+def judge_self_test(flag: str, seed: str | None, base: tuple[int, Path, float] | None,
+                    new: tuple[int, Path, float] | None, diff_dir: Path) -> Row:
     name = test_name(flag, seed)
+    if new is None:
+        return Row(f"self-test {name}", "FAIL", None, "the new build's --help does not list the flag")
+    detail = ""
+    if base is None:
+        base, detail = new, "new build only, the base lacks the flag"
     base_text = base[1].read_text(encoding="utf-8")
     new_text = new[1].read_text(encoding="utf-8")
     known = next((k for k in KNOWN_FAILURES if k.flag == flag and k.seed == seed), None)
@@ -234,7 +248,7 @@ def judge_self_test(flag: str, seed: str | None, base: tuple[int, Path, float],
         return Row(f"self-test {name}", "FAIL", new[2], "; ".join(problems), log)
     if known is not None:
         return Row(f"self-test {name}", "KNOWN FAIL", new[2], "; ".join(known.messages), None)
-    return Row(f"self-test {name}", "PASS", new[2])
+    return Row(f"self-test {name}", "PASS", new[2], detail)
 
 
 def die(message: str) -> None:
@@ -466,8 +480,8 @@ def main() -> int:
             rows.append(Row("self-tests", "FAIL", None, "a self-test runner stopped; see the console"))
         else:
             for flag, seed in SELF_TESTS:
-                rows.append(judge_self_test(flag, seed, tests["base"][(flag, seed)],
-                                            tests["new"][(flag, seed)], work / "selftests" / "diff"))
+                rows.append(judge_self_test(flag, seed, tests["base"].get((flag, seed)),
+                                            tests["new"].get((flag, seed)), work / "selftests" / "diff"))
     rows += tidy_rows
     # The suites repeat some of the self-tests; not needed when this run made them.
     self_tested = set(tests) == {"base", "new"}

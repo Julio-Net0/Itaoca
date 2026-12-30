@@ -178,6 +178,8 @@ add_executable(ItaocaServer
   src/server/lod_cache_selftest.c
   src/server/light_selftest.c
   src/server/noise_selftest.c
+  src/server/persistence_selftest.c
+  src/server/persistence_fault_selftest.c
   ${ITAOCA_SIM_SOURCES}
 )
 

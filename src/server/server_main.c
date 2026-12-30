@@ -6,6 +6,8 @@
 #include "server/light_selftest.h"
 #include "server/lod_selftest.h"
 #include "server/noise_selftest.h"
+#include "server/persistence_fault_selftest.h"
+#include "server/persistence_selftest.h"
 #include "server/protocol_selftest.h"
 #include "server/worldgen_selftest.h"
 #include "server/server.h"
@@ -40,6 +42,7 @@ typedef struct {
   bool TestLod;
   bool TestLight;
   bool TestNoise;
+  bool TestPersistence;
   bool TestLoadVolumes;
   const char *NoiseCdfDesc;
   const char *NoiseCdfOut;
@@ -128,6 +131,7 @@ static ServerLaunchOptions ParseServerOptions(int Argc, char **Argv) {
       .TestLod = false,
       .TestLight = false,
       .TestNoise = false,
+      .TestPersistence = false,
       .TestLoadVolumes = false,
       .NoiseCdfDesc = (const char *)0,
       .NoiseCdfOut = (const char *)0,
@@ -169,6 +173,10 @@ static ServerLaunchOptions ParseServerOptions(int Argc, char **Argv) {
     }
     if (strcmp(Arg, "--test-noise") == 0) {
       Options.TestNoise = true;
+      continue;
+    }
+    if (strcmp(Arg, "--test-persistence") == 0) {
+      Options.TestPersistence = true;
       continue;
     }
     if (strcmp(Arg, "--test-load-volumes") == 0) {
@@ -352,6 +360,7 @@ static void PrintServerHelp(const char *ProgramName) {
       "  --test-lod                   Run LOD self-test\n"
       "  --test-light                 Run sky light self-test\n"
       "  --test-noise                 Run noise toolkit self-test and bench\n"
+      "  --test-persistence           Run chunk encoding and world save self-test\n"
       "  --test-load-volumes          Run chunk load volume self-test\n"
       "  --noise-cdf <desc> <out>     Build a noise CDF quantile table\n",
       Name, MIN_RENDER_DISTANCE, MAX_RENDER_DISTANCE, CHUNK_WORKER_MAX_THREADS,
@@ -381,6 +390,18 @@ int main(int Argc, char **Argv) {
     }
     LogInfo("NOISE_TEST: PASS");
     return EXIT_SUCCESS;
+  }
+  // Runs on a save of its own in a scratch directory, so before the server,
+  // which would open the one next to the binary. The part that needs a world
+  // runs below, on a read-only server.
+  if (Options.TestPersistence) {
+    bool Passed = RunPersistenceSelfTest();
+    Passed = RunPersistenceFaultFileTest() && Passed;
+    if (!Passed) {
+      return EXIT_FAILURE;
+    }
+    Options.Config.ReadOnly = true;
+    Options.Config.RenderDistance = MIN_RENDER_DISTANCE;
   }
   if (Options.NoiseCdfDesc != (const char *)0) {
     return RunNoiseCdfBuilder(Options.NoiseCdfDesc, Options.NoiseCdfOut)
@@ -423,6 +444,12 @@ int main(int Argc, char **Argv) {
     }
     LogInfo("LIGHT_TEST: PASS");
     return EXIT_SUCCESS;
+  }
+
+  if (Options.TestPersistence) {
+    bool Passed = RunPersistenceFaultWorldTest(&Server);
+    ServerShutdown(&Server);
+    return Passed ? EXIT_SUCCESS : EXIT_FAILURE;
   }
 
   if (Options.TestLoadVolumes) {
